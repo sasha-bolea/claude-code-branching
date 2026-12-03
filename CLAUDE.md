@@ -594,11 +594,10 @@ cartella, pubblicazione su GitHub, diagnosi): **`docs/procedure.md`**.
 `docs/` **non è nel repo pubblico** (è in `.gitignore` dalla pubblicazione su GitHub): è il
 quaderno di lavoro, resta solo sul disco. Quello che serve a un utente sta nei due README.
 
-- `docs/STATO.md` — stato corrente, problemi aperti, decisioni, backlog
+- Stato del progetto: `../progetto.md`, fuori dal repo (Petra); si aggiorna alla buonanotte.
 - `docs/brief.md` — spec, vincoli scoperti e loro riscontro
 - `docs/architettura.md` — stack, componenti, flussi, modello dei dati
 - `docs/bug-risolti.md` — registro dei bug con causa e fix (grep-abile)
 - `docs/procedure.md` — runbook delle procedure multi-passo
-- `docs/storico-sessioni.md` — archivio delle sessioni
 - `README.md` — uso e installazione, in inglese (è la vetrina del repo)
 - `README.it.md` — la stessa cosa in italiano; le due vanno tenute allineate
