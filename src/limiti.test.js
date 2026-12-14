@@ -1,4 +1,4 @@
-// L'ora del reset, letta dal file che scrive la statusline.
+// I limiti d'uso, letti dal file che scrive la statusline.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,79 +7,58 @@ import path from 'node:path';
 const cartella = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-limiti-'));
 process.env.CB_LIMITI = path.join(cartella, 'limiti.json');
 
-const { leggiLimiti, istanteReset, oraReset, attesaFinoAlReset } = await import('./limiti.js');
+const { leggiLimiti, istanteScrittura, limiteEsaurito } = await import('./limiti.js');
 
 // Scrive il file come lo scriverebbe la statusline.
 function scrivi(dati) {
   fs.writeFileSync(process.env.CB_LIMITI, JSON.stringify(dati), 'utf8');
 }
 
-// Senza il file non si sa niente, e non sapere niente vuol dire non fare niente:
-// un errore di lettura che facesse partire un prompt sarebbe peggio del problema
-// che questa funzione risolve.
+// Senza il file non si sa niente, e non sapere niente vuol dire non cambiare
+// niente: la coda va avanti come se la statusline non fosse mai stata agganciata.
 function testSenzaFileNonSiSaNiente() {
   fs.rmSync(process.env.CB_LIMITI, { force: true });
   assert.equal(leggiLimiti(), null, 'niente file, niente limiti');
-  assert.equal(istanteReset(null), null);
-  assert.equal(oraReset(null), null);
-  assert.equal(attesaFinoAlReset(null), null, 'e nessuna sveglia da armare');
+  assert.equal(istanteScrittura(null), null);
+  assert.equal(limiteEsaurito(null), false, 'e nessuna sospensione');
 
   // Un file illeggibile vale come assente.
   fs.writeFileSync(process.env.CB_LIMITI, '{ meta', 'utf8');
-  assert.equal(leggiLimiti(), null, 'un json monco non fa partire niente');
+  assert.equal(leggiLimiti(), null, 'un json monco vale come assente');
 }
 
-// Il CLI da' i secondi, ma campi affini girano in millisecondi: si riconosce dalla
-// grandezza invece di fidarsi dell'uno o dell'altro.
+// Cento e non «quasi cento»: la coda si ferma quando i token **sono** finiti.
+// Una percentuale che manca non e' uno zero — la statusline la omette finche' non
+// arriva la prima risposta dell'API, e li' non si sa niente.
+function testLaSospensioneScattaAiTokenFiniti() {
+  scrivi({ cinqueOre: { usato: 99 } });
+  assert.equal(limiteEsaurito(leggiLimiti()), false, 'a 99 la coda va avanti');
+
+  scrivi({ cinqueOre: { usato: 100 } });
+  assert.equal(limiteEsaurito(leggiLimiti()), true, 'a 100 si sospende');
+
+  scrivi({ cinqueOre: {} });
+  assert.equal(limiteEsaurito(leggiLimiti()), false, 'una percentuale assente non e uno zero');
+}
+
+// Il campo dice **di chi** sono i limiti: dopo un cambio account quelli scritti
+// prima valgono come non saputi. Il CLI da' i secondi, ma campi affini girano in
+// millisecondi: si riconosce dalla grandezza invece di fidarsi.
 function testSecondiEMillisecondi() {
-  const adesso = 1_700_000_000_000;
+  scrivi({ scrittoIl: 1_700_000_600 }); // secondi
+  assert.equal(istanteScrittura(leggiLimiti()), 1_700_000_600_000, 'i secondi diventano ms');
 
-  scrivi({ cinqueOre: { resetIl: 1_700_000_600 } }); // secondi
-  assert.equal(istanteReset(leggiLimiti(), adesso), 1_700_000_600_000, 'i secondi diventano ms');
+  scrivi({ scrittoIl: 1_700_000_600_000 }); // gia' millisecondi
+  assert.equal(istanteScrittura(leggiLimiti()), 1_700_000_600_000, 'i ms restano tali');
 
-  scrivi({ cinqueOre: { resetIl: 1_700_000_600_000 } }); // gia' millisecondi
-  assert.equal(istanteReset(leggiLimiti(), adesso), 1_700_000_600_000, 'i ms restano tali');
-}
-
-// Un reset gia' passato vuol dire che il file e' vecchio: non c'e' niente da
-// aspettare, e armare una sveglia col passato la farebbe scattare subito.
-function testUnResetGiaPassatoNonArmaNiente() {
-  const adesso = 1_700_000_000_000;
-  scrivi({ cinqueOre: { resetIl: 1_600_000_000 } });
-  assert.equal(istanteReset(leggiLimiti(), adesso), null, 'un reset nel passato non vale');
-  assert.equal(attesaFinoAlReset(leggiLimiti(), adesso), null, 'e non si aspetta niente');
-}
-
-// setTimeout sopra 2^31-1 ms scatta **subito**: il numero va in overflow e diventa
-// negativo. Un epoch sbagliato di anni farebbe partire il prompt all'istante, cioe'
-// esattamente il contrario di quello che serve.
-function testUnEpochAssurdoNonFaScattareSubito() {
-  const adesso = 1_700_000_000_000;
-  scrivi({ cinqueOre: { resetIl: 4_000_000_000 } }); // anno 2096
-  const attesa = attesaFinoAlReset(leggiLimiti(), adesso);
-  assert.ok(attesa > 0, 'l attesa resta positiva');
-  assert.ok(attesa <= 6 * 60 * 60 * 1000, 'e non supera il tetto delle sei ore');
-  assert.ok(attesa < 2 ** 31 - 1, 'quindi setTimeout non va in overflow');
-}
-
-// L'ora serve al diagnosi.log: «fra 4200s» non si controlla, «alle 17:50» si.
-function testLOraSiLeggeAOcchio() {
-  const adesso = Date.now();
-  const fra90Minuti = adesso + 90 * 60 * 1000;
-  scrivi({ cinqueOre: { resetIl: Math.floor(fra90Minuti / 1000) } });
-
-  const atteso = new Date(fra90Minuti);
-  const previsto = `${String(atteso.getHours()).padStart(2, '0')}:${String(atteso.getMinutes()).padStart(2, '0')}`;
-  assert.equal(oraReset(leggiLimiti(), adesso), previsto, 'ora e minuti nel fuso locale');
-  assert.match(oraReset(leggiLimiti(), adesso), /^\d{2}:\d{2}$/, 'sempre due cifre e due cifre');
+  scrivi({ scrittoIl: 'ieri' });
+  assert.equal(istanteScrittura(leggiLimiti()), null, 'un valore che non e un numero non si sa');
 }
 
 const prove = [
   testSenzaFileNonSiSaNiente,
+  testLaSospensioneScattaAiTokenFiniti,
   testSecondiEMillisecondi,
-  testUnResetGiaPassatoNonArmaNiente,
-  testUnEpochAssurdoNonFaScattareSubito,
-  testLOraSiLeggeAOcchio,
 ];
 
 for (const prova of prove) {

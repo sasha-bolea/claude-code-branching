@@ -18,7 +18,15 @@ import path from 'node:path';
 // e l'abbiamo abbandonata perche' Claude Code la usa gia'. I tasti funzione sono
 // l'unica fascia davvero libera — escluso f10 e f11, che il terminale intercetta
 // per barra dei menu e schermo intero.
-export const SCORCIATOIE = ['f2', 'esc esc', 'f3', 'f4'];
+// `ctrl+alt` e' una combinazione di soli modificatori: apre l'albero quando la
+// premi e la lasci **senza digitare niente in mezzo**, cosi' su una tastiera
+// italiana AltGr continua a scrivere @ e # (vedi `modificatoriScattano` in
+// tasti.js). Vale con l'Alt sinistro **e** con AltGr, che Windows manda come
+// Ctrl + Alt destro: erano due voci separate, e sceglierne una lasciava muto il
+// tasto vicino senza dire perche'. Arriva pero' solo dove il terminale manda i
+// modificatori da soli — win32-input-mode, cioe' Windows Terminal — e sta in
+// fondo alla rosa per questo.
+export const SCORCIATOIE = ['f2', 'esc esc', 'f3', 'f4', 'ctrl+alt'];
 
 export const LINGUE = ['it', 'en'];
 
@@ -99,7 +107,8 @@ export function impostazione(nome, predefinito) {
     radice: 'CB_RADICE',
     scorciatoia: 'CB_TASTO',
     giorniPulizia: 'CB_GIORNI_PULIZIA',
-    promptAlReset: 'CB_PROMPT_RESET',
+    squadra: 'CB_SQUADRA',
+    titoliAi: 'CB_TITOLI_AI',
   }[nome];
   const daAmbiente = ambiente ? process.env[ambiente] : null;
   if (daAmbiente) return daAmbiente;
@@ -109,4 +118,19 @@ export function impostazione(nome, predefinito) {
   // La stringa vuota resta trattata come "non scelto".
   const salvato = leggiImpostazioni()[nome];
   return salvato === undefined || salvato === '' ? predefinito : salvato;
+}
+
+// Vero se un'impostazione a interruttore e' accesa. Spenta se non la si accende:
+// gli interruttori di cb fanno spendere token, e una cosa che spende per conto
+// dell'utente si chiede, non la si eredita da un aggiornamento.
+//
+// Dall'ambiente arrivano **stringhe**, e `'0'`, `'false'` e `'no'` sono stringhe
+// vere: passerebbero tutte per accese, quindi vanno riconosciute a mano. Dal file
+// arriva un booleano, che si confronta com'e'.
+// nome: chiave dell'impostazione
+// ritorna: true se accesa
+export function impostazioneAccesa(nome) {
+  const scelta = impostazione(nome, false);
+  if (typeof scelta === 'string') return !['', '0', 'false', 'no'].includes(scelta.toLowerCase());
+  return scelta === true;
 }

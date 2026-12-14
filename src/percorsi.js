@@ -14,6 +14,16 @@ export function slugProgetto(cartella) {
   return cartella.replace(/[^a-zA-Z0-9]/g, '-');
 }
 
+// La chiave delle cose per-cartella di cb (il registro delle prese, le note
+// della squadra) sta in `src/chiave.js`, non qui.
+//
+// Sta in un modulo suo perche' la usa l'hook della squadra, che gira a ogni
+// chiamata di strumento: da qui si sarebbe portato dietro `node:readline` e
+// tutto il resto di questo file, cronometrato in una sessantina di millisecondi
+// per chiamata. Si riesporta perche' chi cerca una chiave di cartella la cerca
+// insieme a `slugProgetto`, cioe' qui.
+export { chiaveCartella } from './chiave.js';
+
 // Id di sessione ricavato dal percorso del transcript.
 // E' questo l'id che accetta `--resume`: i record dentro il file possono
 // riferirsi alla sessione da cui un fork ha copiato la storia.

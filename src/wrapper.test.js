@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { Wrapper, senzaRipresa, chiedeRipresa } from './wrapper.js';
-import { MODI_MOUSE } from './tasti.js';
+import { MODI_MOUSE, VK_F5 } from './tasti.js';
+import { leggiNote } from './note.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// Le note vanno in un archivio di prova: F5 le scrive per davvero, e non deve
+// toccare quello dell'utente.
+process.env.CB_NOTE = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-wrapper-note-'));
 
 // Costruisce un wrapper con pty e terminale finti, per provare la logica dei
 // tasti senza lanciare Claude.
@@ -207,6 +215,47 @@ async function testTastiIgnoratiInOverlay() {
   assert.equal(inoltrati.length, 0, 'mentre l albero e aperto Claude non riceve tasti');
 }
 
+// F5 e' un tasto funzione: nessuna attesa, nessun conteggio, scatta subito
+// come Ctrl+G.
+const F5_GIU = win32(VK_F5, 0, 1);
+
+async function testF5MandaLaBarraAUnaNota() {
+  const cartella = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-f5-'));
+  const { wrapper, stato } = wrapperFinto({ cwd: cartella });
+  const scritture = [];
+  wrapper.processo.write = (dati) => scritture.push(dati);
+  // Il rispecchio e' gia' provato a fondo in ombra.test.js: qui basta un testo
+  // affidabile pronto, come se fosse arrivato da una digitazione vera.
+  wrapper.ombraBarra = { testo: 'un prompt scritto mentre Claude lavorava', cursore: 41, sicura: true };
+
+  wrapper.gestisciInput(F5_GIU);
+
+  assert.equal(stato.overlay, 0, 'F5 non apre l albero');
+  assert.deepEqual(
+    leggiNote(cartella).map((n) => n.corpo),
+    ['un prompt scritto mentre Claude lavorava'],
+    'il testo finisce come nota nuova',
+  );
+  assert.ok(scritture.some((s) => s === '\x15'), 'la barra viene svuotata (ctrl+u)');
+  assert.equal(wrapper.ombraBarra.testo, '', 'il rispecchio torna vuoto');
+  assert.equal(wrapper.ombraBarra.sicura, true);
+}
+
+async function testF5NonSalvaSeIlRispecchioNonESicuro() {
+  // Dopo una freccia su (storico di Claude) il rispecchio non sa piu' cosa c e
+  // davvero in barra: meglio non scrivere una nota sbagliata che scriverne una.
+  const cartella = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-f5-insicuro-'));
+  const { wrapper } = wrapperFinto({ cwd: cartella });
+  const scritture = [];
+  wrapper.processo.write = (dati) => scritture.push(dati);
+  wrapper.ombraBarra = { testo: 'chissa cosa c e davvero', cursore: 0, sicura: false };
+
+  wrapper.gestisciInput(F5_GIU);
+
+  assert.deepEqual(leggiNote(cartella), [], 'niente viene salvato');
+  assert.equal(scritture.length, 0, 'la barra vera non viene toccata');
+}
+
 function testSenzaRipresa() {
   // Nessun flag di ripresa: gli argomenti passano intatti.
   assert.deepEqual(senzaRipresa(['--dangerously-skip-permissions']), [
@@ -356,7 +405,106 @@ function testSenzaMouseNonScriveNiente() {
   assert.equal(scritto.length, 0, 'nessuna sequenza inventata');
 }
 
+// La scorciatoia scelta nelle impostazioni vale **da subito**, nella sessione in
+// corso: fissata alla nascita del wrapper, chi passava da `esc esc` a `f2` si
+// ritrovava il tasto nuovo muto e quello vecchio ancora attivo, e concludeva che
+// la schermata fosse rotta. Con `--tasto` invece resta ferma, perche' quel flag
+// e' una scelta fatta per questo avvio e vince sul file.
+async function testLaScorciatoiaCambiataValeSubito() {
+  const impostazioni = path.join(os.tmpdir(), 'cb-prova-scorciatoia.json');
+  process.env.CB_IMPOSTAZIONI = impostazioni;
+  fs.writeFileSync(impostazioni, JSON.stringify({ scorciatoia: 'f2' }), 'utf8');
+
+  // Dalle impostazioni: la rilettura la prende.
+  const dalFile = wrapperFinto({ scorciatoia: 'esc esc' });
+  dalFile.wrapper.rileggiScorciatoia();
+  assert.equal(dalFile.wrapper.descrizioneScorciatoia, 'f2', 'la scorciatoia nuova e in vigore');
+  dalFile.wrapper.gestisciInput(win32(113, 0, 1)); // F2
+  assert.equal(dalFile.stato.overlay, 1, 'e il tasto nuovo apre l albero');
+  dalFile.wrapper.gestisciInput(Buffer.from([ESC]));
+  dalFile.wrapper.gestisciInput(Buffer.from([ESC]));
+  assert.equal(dalFile.stato.overlay, 1, 'mentre il vecchio non apre piu niente');
+
+  // Da `--tasto`: resta quella dell'avvio, qualunque cosa dica il file.
+  const dalFlag = wrapperFinto({ scorciatoia: 'esc esc', scorciatoiaDaFlag: true });
+  dalFlag.wrapper.rileggiScorciatoia();
+  assert.equal(dalFlag.wrapper.descrizioneScorciatoia, 'esc esc', 'il flag vince sul file');
+
+  // Un valore illeggibile non lascia la sessione senza scorciatoia.
+  fs.writeFileSync(impostazioni, JSON.stringify({ scorciatoia: 'ctrl+' }), 'utf8');
+  const rotta = wrapperFinto({ scorciatoia: 'f2' });
+  rotta.wrapper.rileggiScorciatoia();
+  assert.equal(rotta.wrapper.descrizioneScorciatoia, 'f2', 'si tiene quella che funziona');
+
+  fs.rmSync(impostazioni, { force: true });
+  delete process.env.CB_IMPOSTAZIONI;
+}
+
+// La scorciatoia di soli modificatori: `ctrl+alt`, AltGr compreso.
+//
+// Non ha un tasto da premere insieme — e' lei il tasto — e scatta **al rilascio,
+// se in mezzo non hai digitato niente**. E' l'unico modo perche' conviva con la
+// tastiera italiana, dove `AltGr+ò` scrive @: la pressione e' identica a quella
+// della scorciatoia, e a distinguerle e' solo quello che viene dopo.
+//
+// AltGr e Alt sinistro **valgono tutt'e due**: erano due voci separate, e chi ne
+// sceglieva una si trovava il tasto vicino muto senza sapere perche'.
+async function testModificatoriDaSoliComeScorciatoia() {
+  // Ctrl da solo (vk 17) e Alt da solo (vk 18), con lo stato dei modificatori
+  // nel campo Cs: 8 = Ctrl sinistro, 2 = Alt sinistro, 1 = Alt destro (AltGr).
+  const CTRL_GIU = win32(17, 0, 1, 8);
+  const ALT_GIU = win32(18, 0, 1, 10); // Ctrl + Alt sinistro
+  const ALT_SU = win32(18, 0, 0, 8);
+  const ALTGR_GIU = win32(18, 0, 1, 9); // Ctrl + Alt destro: e' AltGr
+  const ALTGR_SU = win32(18, 0, 0, 8);
+
+  {
+    const { wrapper, stato } = wrapperFinto({ scorciatoia: 'ctrl+alt' });
+    wrapper.gestisciInput(CTRL_GIU);
+    wrapper.gestisciInput(ALT_GIU);
+    assert.equal(stato.overlay, 0, 'premuti e basta non apre: decide il rilascio');
+    wrapper.gestisciInput(ALT_SU);
+    assert.equal(stato.overlay, 1, 'lasciati senza digitare, apre l albero');
+  }
+
+  {
+    // Il caso della tastiera italiana: AltGr + ò per scrivere @. La pressione e'
+    // identica a quella della scorciatoia, e a fermarla e' solo il tasto digitato
+    // in mezzo — non il fatto che sia l'Alt destro.
+    const { wrapper, stato } = wrapperFinto({ scorciatoia: 'ctrl+alt' });
+    wrapper.gestisciInput(ALTGR_GIU);
+    wrapper.gestisciInput(win32(0xba, 0x40, 1, 9)); // la "ò" che diventa @
+    wrapper.gestisciInput(ALTGR_SU);
+    assert.equal(stato.overlay, 0, 'digitando la @ l albero resta chiuso');
+
+    // Premuto e lasciato pulito, invece, apre: AltGr vale quanto l'Alt sinistro.
+    wrapper.gestisciInput(ALTGR_GIU);
+    wrapper.gestisciInput(ALTGR_SU);
+    assert.equal(stato.overlay, 1, 'AltGr da solo apre come ctrl+alt');
+  }
+
+  {
+    // `ctrl+altgr` resta scrivibile — impostazioni gia' salvate, CB_TASTO — e fa
+    // la stessa cosa: l'Alt sinistro apre come AltGr.
+    const { wrapper, stato } = wrapperFinto({ scorciatoia: 'ctrl+altgr' });
+    wrapper.gestisciInput(CTRL_GIU);
+    wrapper.gestisciInput(ALT_GIU);
+    wrapper.gestisciInput(ALT_SU);
+    assert.equal(stato.overlay, 1, 'ctrl+altgr vale quanto ctrl+alt');
+  }
+
+  {
+    // I modificatori arrivano comunque a Claude: sono senza tasto, non gli fanno
+    // niente, e trattenerli vorrebbe dire indovinare quali pezzi sono gia' passati.
+    const { wrapper, inoltrati } = wrapperFinto({ scorciatoia: 'ctrl+alt' });
+    wrapper.gestisciInput(CTRL_GIU);
+    assert.equal(inoltrati.length, 1, 'la pressione passa a Claude');
+  }
+}
+
 const prove = [
+  testModificatoriDaSoliComeScorciatoia,
+  testLaScorciatoiaCambiataValeSubito,
   testIlMouseTornaASelezionareNellOverlay,
   testNessunaSchermataAccendeIlMouse,
   testUnModoSpentoDaClaudeNonTorna,
@@ -379,6 +527,8 @@ const prove = [
   testEscTrattenutoNonPerdeOrdine,
   testCodaDopoLaScorciatoiaVieneInoltrata,
   testTastiIgnoratiInOverlay,
+  testF5MandaLaBarraAUnaNota,
+  testF5NonSalvaSeIlRispecchioNonESicuro,
 ];
 
 for (const prova of prove) {
@@ -386,3 +536,5 @@ for (const prova of prove) {
   console.log(`ok  ${prova.name}`);
 }
 console.log(`\n${prove.length} prove superate`);
+
+fs.rmSync(process.env.CB_NOTE, { recursive: true, force: true });

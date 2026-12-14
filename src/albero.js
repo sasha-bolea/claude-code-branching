@@ -20,8 +20,7 @@ export function alberoPrompt(albero) {
   // ma un fatto della conversazione — dice dove la storia e' stata riassunta — e
   // ripartire da li' significa qualcosa.
   const daMostrare = (nodo) =>
-    nodo.isPromptUtente &&
-    (nodo.isCompattazione === true || etichettaSpeciale((nodo.testo ?? '').trim()) === null);
+    nodo.isPromptUtente && (nodo.isCompattazione === true || !eRumore(nodo.testo));
 
   // L'interruzione non e' un punto da cui ripartire — riprendendola si tornerebbe
   // a un turno che non e' mai finito — ma dice qualcosa del prompt che l'ha
@@ -135,14 +134,56 @@ export function uuidRamoAttivo(albero) {
   return new Set(catenaFinoA(albero, punta).map((n) => n.uuid));
 }
 
-// Riconosce i prompt che non sono testo digitato ma rumore di protocollo
-// (comandi slash, output di comandi locali, interruzioni, notifiche) e li
-// sostituisce con un'etichetta corta. Senza questo l'albero e' illeggibile.
+// Argomenti scritti dall'utente dentro l'invocazione di un comando slash, su una
+// riga sola. Stringa vuota se il comando non ne ha.
+function argomentiComando(testo) {
+  const argomenti = testo.match(/<command-args>([\s\S]*?)<\/command-args>/);
+  return argomenti ? argomenti[1].replace(/\s+/g, ' ').trim() : '';
+}
+
+// Vero se il prompt non e' testo digitato ma rumore di protocollo: un nodo che
+// non vale la pena occupare nell'albero e da cui non ha senso ripartire.
+//
+// La distinzione che conta e' fra un comando slash SENZA argomenti e uno CON.
+// `/clear`, `/compact`, `/help` sono solo protocollo: il loro contenuto e' il
+// comando stesso. `/goal crea dei modelli 3d…`, `/loop …` e qualunque comando
+// personalizzato che prenda testo libero sono invece prompt veri — quello che
+// l'utente ha scritto sta dentro <command-args>, ed e' esattamente un punto da
+// cui si vorrebbe ripartire. Trattandoli tutti da rumore, come si faceva prima,
+// l'istruzione spariva dall'albero e il lavoro che ne era nato veniva sommato al
+// turno del prompt precedente.
+//
+// Effetto collaterale accettato: tornano nell'albero anche i cambi di modalita'
+// con argomento (`/model sonnet`, `/ponytail lite`). Sono pochi, e ripartire da
+// prima di uno di quelli significa comunque qualcosa.
+// testo: contenuto grezzo del prompt
+// ritorna: booleano
+export function eRumore(testo) {
+  const grezzo = (testo ?? '').trim();
+  if (/<command-name>/.test(grezzo)) return argomentiComando(grezzo) === '';
+  return (
+    /<local-command-stdout>/.test(grezzo) ||
+    /^\[Request interrupted/.test(grezzo) ||
+    /^<task-notification>/.test(grezzo) ||
+    /^<system-reminder>/.test(grezzo)
+  );
+}
+
+// Riconosce i prompt di protocollo e li sostituisce con un'etichetta corta.
+// Senza questo l'albero e' illeggibile.
+//
+// Non decide piu' se un nodo si mostra — quello lo fa eRumore. Qui si decide solo
+// come si scrive: un comando con argomenti resta un nodo, ma va reso come
+// `/goal crea dei modelli 3d…` e non come il blocco XML grezzo.
 // testo: contenuto grezzo del prompt
 // ritorna: etichetta compatta, o null se il testo e' un prompt normale
 function etichettaSpeciale(testo) {
   const comando = testo.match(/<command-name>\s*\/?([^<]+?)\s*<\/command-name>/);
-  if (comando) return `/${comando[1].trim()}`;
+  if (comando) {
+    const nome = `/${comando[1].trim()}`;
+    const scritto = argomentiComando(testo);
+    return scritto ? `${nome} ${scritto}` : nome;
+  }
 
   const stdout = testo.match(/<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/);
   if (stdout) {

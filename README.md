@@ -87,24 +87,26 @@ npm link          # makes `cb` available from any folder
 
 ## First run
 
-The first time you start `cb` it asks three things, once:
+The first time you start `cb` it asks its questions, once:
 
 ```
   cb  settings
   chosen once, remembered — cb --impostazioni to come back
 
-  ▸ language            English
-    work folder         ~/projects
-    shortcut            f2
+  ▸ language                  English
+    work folder               ~/projects
+    shortcut                  f2
 
     fatto
+
+  i opens the help of any screen (f1 where you type text), bar or no bar
 
   ↑↓ pick the setting   ←→ change   enter acts on the row   esc keep these
 ```
 
 `↑↓` move between settings, `←→` change the value, enter acts on the row you are on — on the
 work folder it opens the folder tree. Esc keeps what is on screen: the screen never comes
-back on its own, `cb --impostazioni` reopens it.
+back on its own; `f12` reopens it from any cb screen, as does `cb --impostazioni`.
 
 Settings live in `~/.claude/cb/impostazioni.json`. Environment variables still win over them,
 so nothing documented below changes.
@@ -144,7 +146,7 @@ ends up**.
 `~/.claude/cb/impostazioni.json` (`promptDaRimandare`) and the menu opens that way from then
 on.
 
-When you resume a conversation from outside (`cb -r`, `cb --scegli`, the `c` key) the
+When you resume a conversation from outside (`cb -r`, `cb --scegli`, the `r` key) the
 prompt choice is still there, arrows included: only the checkbox goes. There it holds for
 that one time, and it **always** starts from "stays sent" — a remembered preference would
 decide for you exactly when you reopen a months-old conversation, which is when you no longer
@@ -165,7 +167,7 @@ preselected entry becomes "conversation only".
 ```
 cb                      Claude wrapped: Esc Esc opens the tree
 cb --scegli             ask for folder and conversation first (see below)
-cb --tasto f2           another shortcut ("f2", "esc esc", "ctrl+shift+b")
+cb --tasto f2           another shortcut ("f2", "esc esc", "ctrl+alt")
 cb --senza-file         on a branch switch, do NOT restore files
 cb --profilo <name>     launch under a profile of variables (see "Profiles")
 cb --tasti              print the bytes of the keys pressed (diagnostics)
@@ -185,14 +187,15 @@ cb --version            version number
 
 | Variable | What it does |
 |---|---|
-| `CB_TASTO` | the shortcut that opens the tree (`f2`, `esc esc`, `ctrl+shift+b`) |
+| `CB_TASTO` | the shortcut that opens the tree (`f2`, `esc esc`, `ctrl+alt`) |
 | `CB_LINGUA` | interface language: `en` or `it`. Without it, the system locale decides |
 | `CB_RADICE` | root of the folder picker tree (default `~/Documents/REPOSITORY`, else your home) |
 | `CB_CLAUDE_EXE` | full path of the Claude Code executable, for non-standard installs |
 | `CB_CARTELLA_SCELTA` | file where cb writes the folder you picked, for the calling shell |
 | `CB_IMPOSTAZIONI` | path of the settings file, if you want it somewhere else |
 | `CB_GIORNI_PULIZIA` | age in days of what the automatic cleanup removes (default `60`, `0` turns it off) |
-| `CB_PROMPT_RESET` | `1` turns on the automatic prompt at window reset (off by default) |
+| `CB_TITOLI_AI` | `1` lets the AI name your conversations (off by default) |
+| `CB_SQUADRA` | `0` turns the folder squad off without touching `settings.json` |
 | `CB_LIMITI` | path of the file where the statusline saves the usage limits |
 
 Order of precedence, for all of them: **environment variable → settings file → default.**
@@ -213,10 +216,36 @@ Why not the `claude -r` picker: that one lists session **files**, and since a fo
 new one, the branches of the same conversation show up as different conversations. Here
 sessions are grouped by root uuid, and a conversation is its whole tree.
 
-The same two screens reopen from inside a running session: press `c` — from the tree, or
+#### Naming your conversations (off by default)
+
+In the list a conversation is recognised by its title, and Claude Code rarely writes one —
+measured on this disk: 17 sessions out of 272. For all the others what is left is the **last
+prompt**, which tells you what you were working on but is half a sentence: "buonanotte push" is
+nobody's name.
+
+Turn on `ai conversation names` in `cb --impostazioni` (or `titoliAi: true` in the file, or
+`CB_TITOLI_AI=1` for one run) and cb asks Claude for the name: one line per conversation — the
+first prompt and the last — and five words back. "buonanotte push" becomes "Removing duplicate
+buttons".
+
+It is **off by default** because it spends your tokens, like the other two switches. How little:
+
+- **one call** for every unnamed conversation, not one per conversation — the cost of a
+  `claude -p` is almost entirely fixed, so twenty names cost what one does;
+- the model is **haiku**, and the call goes out with no tool definitions, no MCP servers and no
+  `CLAUDE.md` of yours: 243 tokens instead of 38,905, measured on the same question. Half a
+  thousandth of a dollar instead of eight cents;
+- a name is generated **once** and stays in `~/.claude/cb/titoli.json`: reopening the list
+  costs nothing more.
+
+It starts once the list is already on screen and the names appear when they arrive (some twenty
+seconds): the screen never waits, and if Claude does not answer the old prompts stay.
+
+The same two screens reopen from inside a running session: press `r` — from the tree, or
 from the notice you get when there is no transcript yet. It lands on the folder navigator,
-and `r` there switches between resuming a conversation and starting a new one. So you change
-conversation, change project, or start over, without closing Claude.
+where the same `r` switches between resuming a conversation and starting a new one: the same
+question — where do you start from — asked one step further in. So you change conversation,
+change project, or start over, without closing Claude.
 
 **`+` makes a folder** inside the chosen one: type the name, enter creates it. The cursor moves
 onto it, but picking it stays a separate gesture — that still takes enter. A name you cannot use
@@ -240,6 +269,22 @@ neither does command-line editing. Avoid `f10` and `f11`, which the terminal gra
 menu bar and full screen. Ctrl combinations are almost all taken: by editing
 (`ctrl+a/e/k/u/w`), by history (`ctrl+r`), by Claude Code's own commands (`ctrl+g` among
 them), and `ctrl+s`/`ctrl+q` are the terminal's flow control — with those the screen freezes.
+
+**Modifiers alone: `ctrl+alt`.** There is no key to press along with them — they *are* the
+shortcut: you press and **release them without typing anything in between**. That "without
+typing anything" is the whole trick, and it is what makes it usable on an Italian keyboard:
+`AltGr+ò` types `@`, and pressing AltGr is identical to pressing the shortcut — only what
+comes next tells them apart. Press and type and you were typing; press and let go and you
+wanted the tree.
+
+**AltGr counts as well**, since Windows sends it **as** Ctrl + right Alt: either Alt opens the
+tree. They used to be two separate entries, and picking one left the neighbouring key silent
+with no explanation. `@` and `#` are safe either way — what protects them is the "type
+nothing after it" rule, not which Alt you pressed.
+
+⚠️ It only works where the terminal sends modifiers pressed **on their own**, i.e. in
+win32-input-mode (Windows Terminal). Elsewhere they never arrive and you would be left with no
+shortcut at all: the settings screen says so while you pick it.
 
 `<session>` accepts a full id, an id prefix, or the path of the `.jsonl`.
 
@@ -272,7 +317,7 @@ carries with it, back to the root.
     24-07 15:10  let's do the customer list
 
   ──────────────────────────────────────────────────────────────────────
-  ←→↑↓ wasd pick the point   enter restart   p queue   n notes   i help   esc/canc exit
+  ←→↑↓ wasd pick the point   enter restart   c copy   p queue   n notes   esc/canc exit
 ```
 
 The tree holds only the prompts you typed. Background-task notifications, system reminders,
@@ -287,6 +332,11 @@ fork. `a` `d` and `w` `s` work too, if your hand would rather stay on the letter
 starts where you are now. Enter grows a new branch from that point: the previous one stays
 where it was.
 
+**`c` copies the prompt under the cursor**, and "copied" shows up bottom right for a moment.
+It copies the **whole** text, line breaks included: the box shows three lines of it, and
+selecting that with the mouse would give you only those. If the copy fails — on Linux you need
+`xclip` — it says so, instead of staying quiet and letting you think you have the text.
+
 No cb screen grabs the mouse: text selects and copies like in any terminal, no shift held
 down. The price is that the wheel does not scroll the tree — the arrows do.
 
@@ -299,7 +349,15 @@ into Claude, from any depth, without climbing back through the screens one by on
 things a one-line bar cannot say — why the queue removes with `ctrl+canc` and not `canc`, or
 why notes belong to the folder and not to the conversation. You read it and come back where
 you were, without losing your place. In the queue and the notes, where `i` is a letter of the
-text you are typing, the key is `f1` — which works in every screen anyway.
+text you are typing, the key is `f1` — which works in every screen anyway. The key bars **do
+not name it**: the settings took that spot, and what tells you `i` is still there is the
+settings screen itself, the one screen you reach from all the others.
+
+**`f12` opens the settings from any screen** — language, working folder, shortcut — and
+closing them puts you back where you were: the conversation does not
+move and Claude does not restart. `f12` works everywhere too, text fields included, being a
+function key that contends with no letter. Only the language is half an exception: changed
+from inside a session it applies next time, because cb does not relaunch itself mid-work.
 
 The commands from outside (`cb tree`, `cb pick`, `cb open`) use the numbered vertical list
 instead, because `cb open <session> 3` needs a number to refer to:
@@ -397,46 +455,23 @@ tokens are gone, not when they are nearly gone — deciding for you that the las
 worth it would be wrong, and that turn may well have been a short one.
 
 **The suspension does not lift by itself when the window comes back.** The new window is
-yours, and the queue does not help itself to it. Two things can restart it, and which one
-depends on the setting below:
+yours, and the queue does not help itself to it. It restarts on **your first Enter** after the
+window has come back — an Enter before the reset restarts nothing: the tokens are still gone,
+and the queue would suspend again on the next check.
 
-- **with the reset prompt on** — the queue restarts *together with it*. That prompt is already
-  the signal that a new window has begun, so waiting for you as well would hold the queue for
-  nothing.
-- **with it off** — the queue restarts on **your first Enter** after the window has come back.
-  An Enter before the reset restarts nothing: the tokens are still gone, and the queue would
-  suspend again on the next check.
+Two more things restart the queue: **switching account or team**, and **every new process**
+(quit and reopen, or switch branch). Those are the two ways tokens come back without
+waiting, and the first is precisely why you switch accounts — the first one's tokens ran
+out. The queue used to stay stuck behind a limit that belonged to the previous account.
 
-#### The automatic prompt at reset (off by default)
+One non-obvious detail on the account switch: the limits file is written by the statusline,
+which runs inside Claude, so after a switch it still holds the old account's numbers until she
+runs again. cb does not trust it: a limit written **before** the switch counts as unknown —
+the same as when the statusline is not hooked up at all — and the queue carries on. The new
+account's limits count as usual once they arrive, and if they really are exhausted the queue
+suspends again.
 
-At the hour the window comes back, cb can type one prompt into Claude's input bar by itself:
-
-```
-[automatic] The usage window just reset. If your previous reply was cut off, continue it
-from where it stopped. If it was complete, reply with exactly: OK
-```
-
-Every cb session open at that moment sends its own — they are different conversations, and
-each carries its own interrupted work.
-
-It is **off unless you turn it on**, and deliberately so: it sends a prompt by itself, and
-that prompt costs tokens. Something that spends on your behalf is asked for, not inherited
-from a package upgrade. Turn it on with `promptAlReset: true` in
-`~/.claude/cb/impostazioni.json`, or `CB_PROMPT_RESET=1` for one run.
-
-Three things about the wording, since it is sent every time — including when nothing was
-interrupted, which is the case worth making cheap:
-
-- **two cases, not three.** "Ignore this if it arrived while you were replying" is redundant: a
-  prompt typed while Claude is working gets queued by the CLI, so by the time it is read the
-  reply is finished — it falls into the second case on its own.
-- **"reply with exactly: OK", not "do nothing".** A model cannot not answer. Asking it to stay
-  quiet still produces a turn, just one of unpredictable length ("Understood, I'll wait…"). A
-  fixed answer is one token.
-- **English**, even with an Italian interface: it is the language the model is least ambiguous
-  in, and here ambiguity is paid for in tokens.
-
-#### What both of these need
+#### What the suspension needs
 
 **One line in your statusline**, because that is the only place Claude Code publishes this: the
 JSON it pipes to the statusline command carries `rate_limits.five_hour`, with `used_percentage`
@@ -455,8 +490,8 @@ $dest = Join-Path $cbDir 'limiti.json'; $tmp = "$dest.tmp"
 Move-Item $tmp $dest -Force        # atomic: cb may read mid-write
 ```
 
-Without that file neither of the two happens, and the queue behaves exactly as it did before —
-a read error that stopped your queue would be worse than the problem it solves.
+Without that file the suspension never happens, and the queue behaves exactly as it did
+before — a read error that stopped your queue would be worse than the problem it solves.
 
 One caveat, stated plainly: if the CLI never reports exactly 100, the suspension never fires
 and the queue spends its last prompt on a turn that may die halfway. That percentage is the
@@ -476,14 +511,11 @@ note is useful precisely when the conversation you wrote it in is over.
   2 notes
 
   ────────────────────────────────────────────────────────────────────────────
-    Ports
     4310 and 4311 are already taken by omniroute
   ────────────────────────────────────────────────────────────────────────────
     remember to publish before touching the profiles
   ────────────────────────────────────────────────────────────────────────────
   ╭──────────────────────────────────────────────────────────────────────────╮
-  │ New note                                                                 │
-  │                                                                          │
   │ typing in here█                                                          │
   ╰──────────────────────────────────────────────────────────────────────────╯
 
@@ -491,34 +523,114 @@ note is useful precisely when the conversation you wrote it in is over.
   enter save  shift+enter new line  ctrl+enter send  ctrl+f search  ↑↓ notes  esc  canc
 ```
 
-Every note has a body and an **optional title**: the body is the note, the title is what you
-call it. The screen opens on the new note already, with the cursor in the title — if you do not
-need one, enter moves you to the body.
+A note is **a text and nothing else**, on as many lines as you like. It used to have a title
+too, and that did not earn its keep: notes are one line most of the time, and giving them a
+title meant writing the same thing twice. Old notes that had one keep it as their first line —
+nothing is lost.
 
 The three enters do three things, and all of them are frequent:
 
 - **enter** saves the note and opens the next one right away, so you write them one after
-  another without touching anything else. From the title it moves to the body instead.
-- **shift+enter** starts a new line inside the body: a note is a text, not a line.
-- **ctrl+enter** drops the note into Claude's input bar as `title: body`, **without sending
-  it**: you land back in the conversation and the text is sitting there, ready to fix, extend,
-  or send with one enter. The note leaves the list — you have used it, and finding it again
-  tomorrow would mean not knowing whether it is still pending. The text is not lost: it is in
-  the bar, and sending it makes it a node of the tree.
+  another without touching anything else.
+- **shift+enter** starts a new line: a note is a text, not a line.
+- **ctrl+enter** drops the note into Claude's input bar, **without sending it**: you land back
+  in the conversation and the text is sitting there, ready to fix, extend, or send with one
+  enter. The note leaves the list — you have used it, and finding it again tomorrow would mean
+  not knowing whether it is still pending. The text is not lost: it is in the bar, and sending
+  it makes it a node of the tree.
 
-`↑` `↓` move between notes, and the one you are on is editable right away, **with the cursor
-always in the title**: it is the only one of the two fields you can reach the other from, since
-enter takes you down from the title to the body but never back up. Whatever you were typing is
-saved by itself when you move. **To delete a note you empty it** — no title, no body — so there
-is no extra key to learn.
+`↑` `↓` move between notes, and the one you are on is editable right away, with the cursor at
+the end of the text: you reopen it to continue it, not to rewrite it. `←` `→` move the cursor
+inside. Whatever you were typing is saved by itself when you move. **To delete a note you empty
+it**, so there is no extra key to learn.
 
-**`ctrl+f` searches**, across title and body at once: you do not always remember which of the
-two held the word. `↑` `↓` step through the matches, enter stops searching and leaves the one
-you are on selected — ready to edit — and ctrl+enter drops it into the bar without even leaving
-the search.
+**`ctrl+f` searches** across the notes. `↑` `↓` step through the matches, enter stops searching
+and leaves the one you are on selected — ready to edit — and ctrl+enter drops it into the bar
+without even leaving the search.
 
 Notes live in `~/.claude/cb/note/<folder>.json`, under the same name Claude gives its transcript
 folders.
+
+### The squad: several Claude instances in one folder
+
+Two Claude Code windows open on the same project know nothing about each other: they work on one
+working copy and overwrite each other's files without noticing. Turn the **squad** on
+(`cb --impostazioni`, off by default) and cb makes them work together.
+
+**File holds.** When an instance is about to write a file, that file becomes its own **until the
+end of the turn**. Another one trying to write it at the same time is stopped, with a reason that
+names who holds it and for how long:
+
+```
+src/wrapper.js is being written by instance A (40s ago). Their turn is still running.
+Work on another file and come back to it.
+```
+
+A hold lasts the turn, not the session: locking a file through the hours that instance sits
+waiting for you would mean locking it nearly always. Turn over, the file is everybody's again —
+there is nothing to release by hand.
+
+**The `l` key** opens the squad screen: who is there, what they hold right now, and — between
+one turn and the next, when they hold nothing — which files they were on. You read it, and one
+key acts: `x` frees the selected file, for when a refusal is wrong. From outside: `cb lavori`
+and `cb lavori --libera <file>`.
+
+**Alone, the rule still arrives.** An instance that gets there first is still told that the
+working copy is shared and that a file being written stays reserved: that is what explains a
+refusal **before** it happens rather than after. The text is short and is paid once per session.
+
+**How to turn it on.** Flip the `shared folder squad` switch in `cb --impostazioni` (f12), and
+that is all: no JSON to edit by hand and no second step.
+
+**The switch is the truth, not a permission.** cb reconciles the hooks with it **on every
+start**: setting on and hooks missing, it installs them; setting off and hooks present, it
+removes them. This is needed because a switch flipped once guarantees nothing forever — flipped
+by hand in the file, or flipped by a version of cb where the installer did not exist yet, it
+left the setting on and the hooks absent. A feature that looks on and does nothing, discovered
+only from two instances overwriting each other.
+
+It costs one read of `settings.json` per start, and writes only when it actually has to.
+
+From the command line, for whoever prefers it or wants a look:
+
+```
+cb squadra               tells you where you stand: switch, hooks, and whether they point right
+cb squadra --accendi     turns it on and installs
+cb squadra --spegni      turns it off and removes
+```
+
+The hooks live in `~/.claude/settings.json`, and that is what makes the squad cover instances
+started with plain `claude` too. Three things cb never betrays when it writes them:
+
+- **it touches nothing that is not its own** — its entries are recognised because they name
+  `cb-hook.mjs`; everything else is read back and written out unchanged;
+- **a file it cannot read, it does not rewrite** — broken JSON stops the install and says so,
+  instead of wiping your configuration to install a convenience;
+- **it copies before writing**, next to the original, and tells you where.
+
+Turning it on twice duplicates nothing, and after a cb update it **fixes** the path instead of
+adding another one beside it: a hook naming a file that moved does not run, does not complain,
+and the squad would look broken for no visible reason. `cb squadra` says so.
+
+The hook always exits 0, whatever happens: it is the only one that can **deny** a write, and an
+exception of its own would block every `Edit` of every session on the machine. The worst case
+allowed is "the squad does nothing".
+
+⚠️ **Declared prices.**
+
+- **One Node startup for every tool call in the matcher.** Measured on this machine, median of
+  fifteen runs: `node -e ""` ~110 ms on an idle machine, and the hook ~95 ms on top — so
+  **~200 ms per call**. None of those 95 ms is logic: an event that exits before any import
+  costs exactly what bare `node` costs, and the rest is module loading. Node's startup does not
+  compress, and under load everything rises together (~350 ms + ~95). That is why `Read`,
+  `Grep` and `Glob` stay out of the matcher: they are the most frequent and the fastest, where
+  the surcharge would hurt most.
+- **Only `Edit` and `Write` go through the holds.** A shell command that writes a file —
+  `sed -i`, a redirection, a build script — is not stopped. Covering Bash would mean guessing
+  which files a command touches, and guessing wrong means denying legitimate writes.
+- `CB_SQUADRA=0` turns it off on the spot, without touching `settings.json`.
+
+The registry lives in `~/.claude/cb/lavori/<folder>/`.
 
 ## How it works
 

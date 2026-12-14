@@ -58,6 +58,17 @@ for (const nome of prove) {
       CB_CLAUDE_EXE: process.env.CB_CLAUDE_EXE ?? process.execPath,
       USERPROFILE: casa,
       HOME: casa,
+      // Il settings.json di Claude Code. La squadra si installa da se' quando la
+      // si accende (src/installa.js), e il salvataggio della schermata delle
+      // impostazioni la allinea: una prova che arriva fin la' **scrive** in quel
+      // file. Con la casa finta ci finirebbe comunque dentro, ma dirlo qui e' la
+      // differenza fra «non succede» e «non puo' succedere» — e cio' che si
+      // rischia e' la configurazione di Claude Code di chi esegue le prove.
+      CB_SETTINGS: path.join(casa, 'settings-di-prova.json'),
+      // Svuotata come le altre: cb la mette nell'ambiente di Claude, quindi le
+      // prove lanciate da una sessione aperta con cb se la ritroverebbero addosso
+      // e proverebbero un caso diverso da quello scritto — verde qui, rosso
+      // altrove, o il contrario.
     },
   });
   if (esito.status !== 0) {

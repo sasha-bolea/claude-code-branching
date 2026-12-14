@@ -15,10 +15,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { azioniNavigazione } from './tasti.js';
+import { azioniNavigazione, azioniTesto } from './tasti.js';
+import { inserisci, cancella, muovi, dentro } from './campo.js';
 import { sovrapposizioneIstruzioni } from './istruzioni.js';
-import { coloraTasti } from './vista.js';
-import { arancione, arancioneForte, grigio, normale } from './stile.js';
+import { coloraTasti, legendaSuRighe } from './vista.js';
+import { arancione, arancioneForte, bianco, grigio, normale, rosso } from './stile.js';
 import { impostazione } from './impostazioni.js';
 import { leggiProfili, elencoProfili } from './profili.js';
 import { T } from './lingua.js';
@@ -129,24 +130,35 @@ const taglia = (testo, larghezza) =>
 // altezza/larghezza: dimensioni del terminale
 // ritorna: stringa con la schermata intera
 export function disegna(
-  { righe, indice, ripresa, profili = [], profilo = null },
+  { righe, indice, ripresa, profili = [], profilo = null, nuova = null },
   altezza,
   larghezza,
 ) {
   // La riga del profilo esiste solo se ci sono profili: una riga in piu' toglie
   // una cartella all'elenco, e non si paga per una funzione che non si usa.
   const conProfili = profili.length > 1;
-  const visibili = Math.max(1, altezza - RIGHE_FISSE - (conProfili ? 1 : 0));
+  // Scrivendo il nome di una cartella nuova, sotto l'elenco compaiono il campo e
+  // (quando serve) il motivo per cui quel nome non va: sono righe che l'elenco
+  // non ha, e contarle qui e' quello che tiene la selezione dentro allo schermo.
+  const righeNuova = nuova ? 2 + (nuova.errore ? 1 : 0) : 0;
+  // La legenda si compone **prima**: puo' occupare due righe, e sono righe che
+  // l'elenco non ha. Contandone sempre una, la selezione poteva finire fuori
+  // dalla finestra proprio sugli schermi stretti, dove la legenda si allunga.
+  const varianti = nuova
+    ? T.cartelle.nuovaLegende
+    : conProfili
+      ? T.cartelle.legendeConProfilo
+      : LEGENDE;
+  const legenda = legendaSuRighe(varianti, larghezza - 2);
+  const visibili = Math.max(
+    1,
+    altezza - (RIGHE_FISSE - 1) - legenda.length - (conProfili ? 1 : 0) - righeNuova,
+  );
   // Finestra centrata sulla selezione, ferma ai bordi dell'elenco.
   let inizio = Math.max(0, indice - Math.floor(visibili / 2));
   inizio = Math.min(inizio, Math.max(0, righe.length - visibili));
 
   const modo = ripresa ? T.cartelle.modoRipresa : T.cartelle.modoNormale;
-  // Varianti della legenda dalla piu' distesa alla piu' stretta: si prende la
-  // prima che ci sta. Tagliarla e basta perderebbe proprio l'ultimo tasto.
-  const varianti = conProfili ? T.cartelle.legendeConProfilo : LEGENDE;
-  const legenda =
-    varianti.find((testo) => testo.length + 2 <= larghezza) ?? varianti[varianti.length - 1];
 
   const pagina = [
     arancioneForte(taglia(T.cartelle.titolo, larghezza)),
@@ -166,12 +178,27 @@ export function disegna(
     pagina.push(i === indice ? arancioneForte(testo) : normale(testo));
   }
 
+  // Il campo del nome sotto l'elenco, col cursore dov'e' davvero: e' l'unico
+  // segnale che i tasti stanno finendo li' dentro e non nell'albero.
+  if (nuova) {
+    const etichetta = T.cartelle.nuovaIn(path.basename(nuova.genitore));
+    const caratteri = [...nuova.nome];
+    const dove = dentro(nuova.nome, nuova.cursore);
+    const scritto = `${bianco(caratteri.slice(0, dove).join(''))}${arancioneForte('█')}${bianco(
+      caratteri.slice(dove).join(''),
+    )}`;
+    pagina.push('', `  ${arancione(etichetta)}${scritto}`);
+    // Il motivo per cui quel nome non va: sotto al campo, dove lo si sta
+    // ancora scrivendo, invece che al posto della legenda.
+    if (nuova.errore) pagina.push(`  ${rosso(taglia(nuova.errore, larghezza))}`);
+  }
+
   // La legenda va in fondo allo schermo, non subito sotto l'elenco: l'elenco
   // cambia altezza a ogni apertura, e la legenda che salta e' fastidiosa.
   // I tasti in arancione, come in ogni altra schermata: e' quello che si cerca
   // con l'occhio quando si vuole solo sapere che cosa premere.
-  while (pagina.length < altezza - 1) pagina.push('');
-  pagina.push(coloraTasti(taglia(`  ${legenda}`, larghezza)));
+  while (pagina.length < altezza - legenda.length) pagina.push('');
+  for (const riga of legenda) pagina.push(coloraTasti(taglia(`  ${riga}`, larghezza)));
 
   return `\x1b[H\x1b[2J${pagina.join('\r\n')}`;
 }
@@ -276,6 +303,11 @@ export function applicaAzione(stato, azione) {
       stato.profilo = profili[(attuale + 1) % profili.length];
       break;
     }
+    // Apre il campo del nome. Da un file si crea nella cartella che lo contiene,
+    // come fa invio: la riga scelta dice **dove**, non per forza cosa.
+    case 'nuova':
+      stato.nuova = { genitore: cartellaDellaRiga(riga), nome: '', cursore: 0, errore: null };
+      break;
     case 'conferma':
       return { esito: 'conferma' };
     case 'annulla':
@@ -292,9 +324,113 @@ export function applicaAzione(stato, azione) {
   return { esito: 'continua' };
 }
 
+// Applica un'azione mentre si scrive il nome della cartella nuova.
+//
+// Separata da `applicaAzione` perche' i tasti sono altri: qui le lettere sono
+// lettere, e w/a/s/d non sono le frecce (vedi `azioniTesto` in tasti.js).
+// stato: { contesto, righe, indice, nuova }
+// azione: una di quelle prodotte da azioniTesto
+// ritorna: { esito: 'continua' }
+export function applicaNome(stato, azione) {
+  if (!stato.nuova) return { esito: 'continua' };
+  const campo = stato.nuova;
+
+  // Quello che si scrive entra nel punto del cursore, come in ogni altro campo
+  // di cb. Un incolla arriva tutto insieme, con gli a capo ridotti a spazi: un
+  // nome di cartella e' una riga sola.
+  const scrivi = (aggiunta) => {
+    const dopo = inserisci(campo.nome, campo.cursore, aggiunta);
+    campo.nome = dopo.testo;
+    campo.cursore = dopo.cursore;
+    campo.errore = null; // riscrivendo, l'errore di prima non parla piu' di questo nome
+  };
+
+  switch (azione.tipo) {
+    case 'carattere':
+      scrivi(azione.valore);
+      break;
+    case 'incolla':
+      scrivi(azione.valore.replace(/\s+/g, ' ').trim());
+      break;
+    case 'cancella': {
+      const dopo = cancella(campo.nome, campo.cursore);
+      campo.nome = dopo.testo;
+      campo.cursore = dopo.cursore;
+      campo.errore = null;
+      break;
+    }
+    case 'freccia':
+      campo.cursore = muovi(campo.nome, campo.cursore, azione.valore);
+      break;
+    case 'annulla':
+      stato.nuova = null; // esc lascia perdere: niente cartella, niente messaggi
+      break;
+    case 'invio': {
+      // Un campo vuoto non e' una richiesta: si chiude e basta, come l'invio a
+      // vuoto sulla nota nuova.
+      if (!campo.nome.trim()) {
+        stato.nuova = null;
+        break;
+      }
+      const esito = creaCartella(campo.genitore, campo.nome);
+      if (esito.errore) {
+        campo.errore = esito.errore; // il campo resta aperto: il nome si corregge
+        break;
+      }
+      // Creata: il genitore si apre e il cursore va **sulla cartella nuova**,
+      // che e' dove si vuole essere subito dopo averla fatta.
+      stato.contesto.espansi.add(campo.genitore);
+      stato.righe = componiRighe(stato.contesto);
+      const dove = stato.righe.findIndex((r) => r.percorso === esito.percorso);
+      if (dove >= 0) stato.indice = dove;
+      stato.nuova = null;
+      break;
+    }
+    default:
+      break;
+  }
+
+  return { esito: 'continua' };
+}
+
 // Percorso scelto a partire dalla riga selezionata: se e' un file si prende la
 // cartella che lo contiene, cosi' invio funziona sempre.
 const cartellaDellaRiga = (riga) => (riga.cartella ? riga.percorso : path.dirname(riga.percorso));
+
+// Caratteri che un nome di cartella non puo' contenere su Windows. I separatori
+// ci sono dentro apposta: un nome con dentro uno slash creerebbe una catena di
+// cartelle senza che tu lo abbia chiesto, e "sotto/ancora" scritto per sbaglio
+// non deve diventare due livelli.
+const VIETATI = /[\\/:*?"<>|]/;
+
+// Vero se il nome si puo' usare per una cartella.
+// nome: quello che si e' scritto, gia' senza spazi ai bordi
+// ritorna: true se e' un nome accettabile
+export function nomeValido(nome) {
+  if (!nome || nome === '.' || nome === '..') return false;
+  return !VIETATI.test(nome);
+}
+
+// Crea una cartella dentro un'altra.
+//
+// Una cartella che esiste gia' **non e' un errore**: il risultato che volevi —
+// una cartella con quel nome, li' dentro — c'e'. Si torna il suo percorso e la
+// si seleziona, invece di fermare tutto per dire una cosa che non serve.
+// genitore: dove crearla
+// nome: nome scelto
+// ritorna: { percorso } | { errore } con il motivo gia' leggibile
+export function creaCartella(genitore, nome) {
+  const pulito = nome.trim();
+  if (!nomeValido(pulito)) return { errore: T.cartelle.nomeNonValido };
+
+  const percorso = path.join(genitore, pulito);
+  try {
+    fs.mkdirSync(percorso, { recursive: true });
+    return { percorso };
+  } catch (errore) {
+    return { errore: T.cartelle.nuovaNonCreata(errore.message) };
+  }
+}
 
 // Mostra il selettore e attende la scelta.
 // Usa lo schermo alternativo, cosi' quando finisce il terminale torna com'era e
@@ -336,6 +472,20 @@ export function selezionaCartella({
           : disegna(stato, uscita.rows || 30, uscita.columns || 100),
       );
 
+    // Le impostazioni, da qui come da ogni altra schermata (f12).
+    //
+    // Si importa a runtime e non in cima: configura.js importa questo modulo per
+    // la cartella predefinita, e un import statico chiuderebbe il cerchio.
+    // L'ascoltatore si stacca subito, prima dell'import: fra l'uno e l'altro c'e'
+    // un tick, e un tasto battuto li' arriverebbe a una schermata che non e' piu'
+    // a video.
+    const vaiAlleImpostazioni = () => {
+      ingresso.removeListener('data', suDati);
+      import('./configura.js')
+        .then(({ apriImpostazioni }) => apriImpostazioni({ ingresso, uscita, suDati, ridisegna }))
+        .then(ridisegna);
+    };
+
     // Ripristina il terminale e restituisce la scelta.
     const chiudi = (risultato) => {
       ingresso.removeListener('data', suDati);
@@ -347,6 +497,28 @@ export function selezionaCartella({
     };
 
     const suDati = (dati) => {
+      // Quale tokenizzatore usare dipende da dove siamo, e va deciso a ogni
+      // lettura: scrivendo il nome di una cartella nuova le lettere sono
+      // lettere, fuori di li' w/a/s/d sono le frecce. Stessa ragione di
+      // configura.js, che ha lo stesso campo dentro una schermata che si naviga.
+      if (stato.nuova && !istruzioni.aperta) {
+        const azioni = azioniTesto(dati);
+        if (azioni.length === 0) return;
+        for (const azione of azioni) {
+          if (azione.tipo === 'istruzioni') {
+            istruzioni.apri();
+            return ridisegna();
+          }
+          if (azione.tipo === 'impostazioni') return vaiAlleImpostazioni();
+          applicaNome(stato, azione);
+          // Chiuso il campo, il resto della lettura non e' piu' testo: l'invio
+          // arriva come `\r\n` su molti terminali, cioe' due azioni, e la
+          // seconda finirebbe su un campo che non c'e' piu'.
+          if (!stato.nuova) break;
+        }
+        return ridisegna();
+      }
+
       const azioni = azioniNavigazione(dati);
       // Niente da fare, niente da ridisegnare. Ctrl e Shift premuti da soli sono
       // eventi di tastiera che non producono azioni, e ridisegnando comunque si
@@ -364,7 +536,11 @@ export function selezionaCartella({
           istruzioni.apri();
           return ridisegna();
         }
+        if (azione === 'impostazioni') return vaiAlleImpostazioni();
         const { esito } = applicaAzione(stato, azione);
+        // Aperto il campo del nome, i tasti rimasti in questa lettura non sono
+        // piu' comandi dell'albero: sono testo, e li prende il ciclo di sopra.
+        if (stato.nuova) return ridisegna();
         if (esito === 'annulla') return chiudi(null);
         if (esito === 'esci') return chiudi('esci');
         if (esito === 'conferma') {

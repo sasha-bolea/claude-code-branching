@@ -11,6 +11,10 @@ import { EventEmitter } from 'node:events';
 
 const TEMP = path.join(os.tmpdir(), 'cb-prova-impostazioni');
 process.env.CB_IMPOSTAZIONI = path.join(TEMP, 'impostazioni.json');
+// La squadra si installa da se' quando la si accende, e il salvataggio della
+// schermata la allinea: senza questa riga una prova lanciata a mano — fuori da
+// src/prove.js, che isola la casa — riscriverebbe il settings.json vero.
+process.env.CB_SETTINGS = path.join(TEMP, 'settings.json');
 
 const {
   LINGUE,
@@ -115,6 +119,16 @@ function testInvioAgisceSullaRiga() {
   applicaAzione(stato, 'conferma');
   assert.notEqual(stato.valori.scorciatoia, prima, 'sulla scorciatoia ruota');
 
+  // Gli interruttori: invio commuta, come la freccia. Si provano insieme — sono
+  // la stessa regola, e una voce che si aggiunge senza provarla e' una voce che
+  // nessuno sa se risponde.
+  for (const voce of ['titoliAi', 'squadra']) {
+    applicaAzione(stato, 'giu');
+    const acceso = stato.valori[voce];
+    applicaAzione(stato, 'conferma');
+    assert.equal(stato.valori[voce], !acceso, `su ${voce} invio commuta`);
+  }
+
   applicaAzione(stato, 'giu'); // fatto
   assert.equal(applicaAzione(stato, 'conferma').esito, 'fatto', 'e fatto chiude');
   console.log('ok  testInvioAgisceSullaRiga');
@@ -211,8 +225,7 @@ async function testInvioDoppioDaiByte() {
   await premi('\x7f'.repeat(200)); // svuota
   await premi('C:\\Doppio');
   await premi('\r\n'); // UN Invio, due azioni
-  await premi('\x1b[B');
-  await premi('\x1b[B'); // giu giu -> fatto
+  for (let i = 0; i < 4; i += 1) await premi('\x1b[B'); // un giu per voce, fino a "fatto"
   await premi('\r');
 
   const scelte = await attesa;
@@ -312,8 +325,10 @@ async function testIlCicloSalvaSuDisco() {
   uscita.columns = 100;
 
   const attesa = configura({ ingresso, uscita });
-  // giu giu giu -> "fatto", poi invio.
-  for (const tasto of ['\x1b[B', '\x1b[B', '\x1b[B', '\r']) {
+  // Un giu per riga fino a "fatto" — lingua, cartella, scorciatoia, i nomi con
+  // l'AI, la squadra — poi invio.
+  const giu = Array.from({ length: 5 }, () => '\x1b[B');
+  for (const tasto of [...giu, '\r']) {
     ingresso.emit('data', Buffer.from(tasto, 'latin1'));
     await new Promise((r) => setTimeout(r, 5));
   }
@@ -348,7 +363,7 @@ async function testChiudereNonCancellaLeAltreImpostazioni() {
   uscita.columns = 100;
 
   const attesa = configura({ ingresso, uscita });
-  for (const tasto of ['\x1b[B', '\x1b[B', '\x1b[B', '\r']) {
+  for (const tasto of [...Array.from({ length: 5 }, () => '\x1b[B'), '\r']) {
     ingresso.emit('data', Buffer.from(tasto, 'latin1'));
     await new Promise((r) => setTimeout(r, 5));
   }
@@ -391,6 +406,8 @@ async function testSiScriveDavveroDaTastiera() {
   await premi('C:\\Da\\Tastiera'); // "d" e "a" qui sono lettere, non frecce
   await premi('\r'); // conferma il percorso
   await premi('\x1b[B'); // giu -> scorciatoia
+  await premi('\x1b[B'); // giu -> nomi delle chat con ai
+  await premi('[B'); // giu -> squadra sulla cartella
   await premi('\x1b[B'); // giu -> fatto
   await premi('\r'); // chiude
 

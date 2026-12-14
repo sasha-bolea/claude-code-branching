@@ -736,13 +736,33 @@ export function legendaSuRighe(varianti, spazio, massimo = 2) {
 // altezza: righe del terminale
 // colonne: colonne del terminale
 // ritorna: array alto esattamente `altezza`, nessuna riga piu' larga di `colonne`
-export function chiudiPagina(righe, ultima, altezza, colonne) {
+export function chiudiPagina(righe, ultima, altezza, colonne, nota = null) {
   // Due righe in fondo, non una: il separatore stacca la barra dal riempimento,
   // altrimenti dopo una pagina corta sembra galleggiare in mezzo al vuoto.
   const corpo = righe.slice(0, Math.max(0, altezza - 2));
   while (corpo.length < altezza - 2) corpo.push('');
-  corpo.push(separatore(colonne - 4), ultima);
+  corpo.push(fascia(colonne - 4, nota), ultima);
   return corpo.map((riga) => tagliaVisibile(riga, colonne));
+}
+
+// La riga di separazione in fondo, con una nota infilata a destra quando c'e'
+// qualcosa da dire per un attimo («copiato»).
+//
+// Sta **dentro** quella riga e non su una riga sua: una riga che compare e
+// sparisce sposterebbe di uno tutto il disegno sopra, e a schermo si vedrebbe la
+// pagina sobbalzare invece della nota. In fondo a destra perche' li' non toglie
+// spazio a niente — la barra dei tasti sta sotto, e il contenuto sopra.
+// larghezza: colonne della riga; nota: testo, o null
+// ritorna: la riga pronta
+function fascia(larghezza, nota) {
+  const piena = Math.max(10, larghezza);
+  const nuda = `  ${grigio('─'.repeat(piena))}`;
+  if (!nota) return nuda;
+  const testo = ` ${nota} `;
+  // Non ci sta: meglio la riga nuda che una nota mozzata o una riga piu' lunga
+  // dello schermo, che il terminale manderebbe a capo sfasando tutto.
+  if (testo.length + 6 > piena) return nuda;
+  return `  ${grigio('─'.repeat(piena - testo.length - 2))}${arancioneForte(testo)}${grigio('──')}`;
 }
 
 // Calcola una finestra di `quante` unita' su un totale di `totale`, tenendo
@@ -810,6 +830,7 @@ export function schermata(
     ricorda = false,
     ricordabile = true,
     profili = null,
+    nota = null,
   } = {},
 ) {
   const scelto = vista.perUuid.get(selezione);
@@ -1009,6 +1030,16 @@ export function schermata(
         pezzi(T.albero.punto, cosaFaInvio, extra.corta, uscitaCorta),
         pezzi(T.albero.puntoCorto, cosaFaInvio, extra.corta, uscitaCorta),
         pezzi(T.albero.puntoCorto, T.albero.invioRiparti, extra.corta, uscitaCorta),
+        // Sotto ancora si perde f12 e non i tasti che portano altrove: le
+        // impostazioni si raggiungono da ogni altra schermata, i selettori solo
+        // di qui. Senza questo gradino la barra passava direttamente alle
+        // varianti senza extra, cioe' perdeva c, m, p e n tutti insieme.
+        ...(extra.minima
+          ? [
+              pezzi(T.albero.punto, cosaFaInvio, extra.minima, uscitaCorta),
+              pezzi(T.albero.puntoCorto, T.albero.invioRiparti, extra.minima, uscitaCorta),
+            ]
+          : []),
       ]
     : [];
 
@@ -1031,6 +1062,7 @@ export function schermata(
     )}`,
     altezza,
     colonne,
+    nota,
   );
 }
 

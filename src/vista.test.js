@@ -16,6 +16,7 @@ import {
   coloraTasti,
   legendaSuRighe,
 } from './vista.js';
+import { T } from './lingua.js';
 
 // Costruisce un albero nella forma che restituisce leggiTranscript.
 // righe: terne [uuid, parentUuid, tipo], con tipo 'u' per i prompt utente
@@ -1069,6 +1070,32 @@ function testBarraETestateSiAccorcianoSuTerminaleStretto() {
   }
 }
 
+// La scala della barra quando ci sono i tasti in piu': f12 si nomina dove c'e'
+// posto, e il gradino sotto lo lascia cadere **prima** di c, m, p e n. Le
+// impostazioni si raggiungono da ogni altra schermata; i selettori solo da qui,
+// e perderli tutti insieme per far entrare f12 sarebbe uno scambio al rovescio.
+function testLaBarraTieneTuttiITastiAncheStretta() {
+  const vista = componiVista(alberoFinto([['a', null, 'u'], ['b', 'a', 'u']], 'b'));
+  const extra = {
+    lunga: T.albero.extraLunga,
+    corta: T.albero.extraCorta,
+    minima: T.albero.extraMinima,
+  };
+
+  const largo = schermata(vista, 'b', { colonne: 200, altezza: 24, extra }).at(-1);
+  assert.match(largo, /f12 impostazioni/, 'con posto, la barra annuncia f12');
+  assert.match(largo, /p coda/, 'insieme agli altri');
+
+  // Stretto (120 colonne, la larghezza normale): si abbreviano «r altra conv.» e
+  // «f12 impostazioni», e **nessuna** voce se ne va. Era il gradino che mancava:
+  // senza, la barra passava dalla variante piena a quella che perde c, r, m, p e
+  // n tutti insieme, per far entrare f12.
+  const stretto = schermata(vista, 'b', { colonne: 120, altezza: 24, extra }).at(-1);
+  for (const voce of [/c copia/, /r conv\./, /m profilo/, /p coda/, /n note/, /f12 impost\./]) {
+    assert.match(stretto, voce, `la barra stretta tiene ${voce}`);
+  }
+}
+
 function testTaglioNonLasciaIlColoreAcceso() {
   // Se il taglio cade dentro un tratto colorato il colore va richiuso, o
   // resterebbe acceso su tutto quello che il terminale stampa dopo.
@@ -1184,6 +1211,7 @@ const prove = [
   testMenuDelRipristino,
   testSceltaDelProfilo,
   testBarraETestateSiAccorcianoSuTerminaleStretto,
+  testLaBarraTieneTuttiITastiAncheStretta,
   testTaglioNonLasciaIlColoreAcceso,
   testGiunzioniAttraversateSiIlluminano,
   testSchermataScorreDietroAlCursore,

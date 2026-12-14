@@ -18,17 +18,38 @@ import { sovrapposizioneIstruzioni } from './istruzioni.js';
 import { coloraTasti } from './vista.js';
 import { arancione, arancioneForte, grigio, normale, rosso } from './stile.js';
 import { radicePredefinita } from './cartelle.js';
-import { LINGUE, SCORCIATOIE, impostazione, aggiornaImpostazioni } from './impostazioni.js';
+import {
+  LINGUE,
+  SCORCIATOIE,
+  impostazione,
+  impostazioneAccesa,
+  aggiornaImpostazioni,
+} from './impostazioni.js';
+import { titoliAiAttivi } from './titoli.js';
+import { allinea } from './installa.js';
 import { T } from './lingua.js';
 
 // Righe della schermata, nell'ordine in cui si presentano. 'fatto' non e'
 // un'impostazione: e' la riga che chiude, e sta in fondo perche' invio faccia
 // cose diverse a seconda di dove sei senza che il significato cambi — invio
 // agisce sempre "su questa riga".
-const VOCI = ['lingua', 'radice', 'scorciatoia', 'fatto'];
+const VOCI = [
+  'lingua',
+  'radice',
+  'scorciatoia',
+  'titoliAi',
+  'squadra',
+  'fatto',
+];
 
-// Larghezza della colonna delle etichette, per incolonnare i valori.
-const COLONNA = 20;
+// Le voci che si accendono e si spengono: hanno due stati e non una rosa di
+// valori, quindi freccia e invio le commutano invece di farle ruotare.
+const INTERRUTTORI = ['titoliAi', 'squadra'];
+
+// Larghezza della colonna delle etichette, per incolonnare i valori. Tiene
+// l'etichetta piu' lunga con un respiro: una che la riempisse tutta incollerebbe
+// il valore al testo, e la colonna non si vedrebbe piu'.
+const COLONNA = 26;
 
 // Stato di partenza: i valori in vigore adesso, cosi' la schermata non propone
 // mai qualcosa di diverso da quello che cb sta gia' facendo.
@@ -56,6 +77,10 @@ export function statoIniziale() {
       lingua: LINGUE.includes(impostazione('lingua', '')) ? impostazione('lingua', '') : LINGUE[0],
       radice: impostazione('radice', radicePredefinita()),
       scorciatoia: impostazione('scorciatoia', SCORCIATOIE[0]),
+      // Dall'ambiente arriva una stringa e dal file un booleano: la normalizzazione
+      // sta in un posto solo (`impostazioneAccesa`), o qui '0' passerebbe per acceso.
+      titoliAi: titoliAiAttivi(),
+      squadra: impostazioneAccesa('squadra'),
     },
   };
 }
@@ -63,9 +88,14 @@ export function statoIniziale() {
 // Passa al valore successivo (o precedente) di una voce che ha una rosa di
 // scelte. La cartella non ne ha una: si sceglie con l'albero delle cartelle.
 // valori: valori correnti
-// voce: 'lingua' | 'scorciatoia'
+// voce: 'lingua' | 'scorciatoia' | 'titoliAi'
 // passo: +1 o -1
 function ruota(valori, voce, passo) {
+  // Un interruttore ha due stati: destra e sinistra fanno la stessa cosa, cioe'
+  // passare all'altro. Come nel menu del ripristino, dove chiedersi quale sia
+  // "avanti" fra due stati sarebbe una domanda senza risposta.
+  if (INTERRUTTORI.includes(voce)) return { ...valori, [voce]: !valori[voce] };
+
   const rosa = voce === 'lingua' ? LINGUE : SCORCIATOIE;
   const attuale = rosa.indexOf(valori[voce]);
   const prossimo = (attuale + passo + rosa.length) % rosa.length;
@@ -87,10 +117,10 @@ export function applicaAzione(stato, azione) {
       stato.indice = (stato.indice + 1) % VOCI.length;
       break;
     case 'destra':
-      if (voce === 'lingua' || voce === 'scorciatoia') stato.valori = ruota(stato.valori, voce, 1);
+      if (voce !== 'radice' && voce !== 'fatto') stato.valori = ruota(stato.valori, voce, 1);
       break;
     case 'sinistra':
-      if (voce === 'lingua' || voce === 'scorciatoia') stato.valori = ruota(stato.valori, voce, -1);
+      if (voce !== 'radice' && voce !== 'fatto') stato.valori = ruota(stato.valori, voce, -1);
       break;
     case 'conferma':
       // Invio agisce sulla riga: sulla cartella apre il campo dove scriverla,
@@ -165,6 +195,9 @@ function valoreMostrato(valori, voce) {
   if (voce === 'lingua') return T.configura.nomiLingua[valori.lingua] ?? valori.lingua;
   if (voce === 'scorciatoia') return valori.scorciatoia;
   if (voce === 'radice') return valori.radice.replace(os.homedir(), '~');
+  if (INTERRUTTORI.includes(voce)) {
+    return valori[voce] ? T.configura.acceso : T.configura.spento;
+  }
   return '';
 }
 
@@ -212,7 +245,11 @@ export function disegnaImpostazioni(stato, altezza = 30, larghezza = 100) {
           ? `   ${T.configura.scegliCartella}`
           : voce === 'scorciatoia' && stato.valori.scorciatoia === SCORCIATOIE[0]
             ? `   (${T.configura.consigliata})`
-            : '';
+            : // Le due voci che spendono token da sole: cosa fanno si dice qui,
+              // prima di accenderle, e non in una pagina che si apre a parte.
+              INTERRUTTORI.includes(voce)
+              ? `   ${T.configura.spiega[voce]}`
+              : '';
 
     const testo = valore
       ? `  ${scelta && !scrivendo ? '▸' : ' '} ${etichetta.padEnd(COLONNA)}${valore}${suggerimento}`
@@ -234,11 +271,26 @@ export function disegnaImpostazioni(stato, altezza = 30, larghezza = 100) {
     }
   }
 
+  // Le combinazioni di soli modificatori hanno due cose da dire prima che uno le
+  // scelga: come si premono (e come **non** si premono, o si scriverebbe una @
+  // aprendo l'albero), e che fuori da Windows Terminal non arrivano affatto —
+  // cioe' resteresti senza scorciatoia, che e' il modo peggiore di scoprirlo.
+  if (!scrivendo && stato.valori.scorciatoia.startsWith('ctrl+alt')) {
+    righe.push('');
+    for (const riga of T.configura.avvisoModificatori) righe.push(arancione(taglia(`  ${riga}`)));
+  }
+
   // Una cartella che non c'e' non e' un errore da bloccare — puo' nascere dopo —
   // ma tacerla lascerebbe l'utente con un selettore vuoto e nessuna spiegazione.
   if (!scrivendo && !fs.existsSync(stato.valori.radice)) {
     righe.push('', rosso(taglia(`  ${T.configura.nonEsiste}`)));
   }
+
+  // Le istruzioni non stanno piu' nelle barre dei tasti — il posto l'hanno preso
+  // le impostazioni — quindi il tasto va detto **qui**, che e' l'unica schermata
+  // in cui si arriva da tutte le altre. Un tasto che funziona ma non e' scritto
+  // da nessuna parte e' un tasto che non hai.
+  if (!scrivendo) righe.push('', grigio(taglia(`  ${T.configura.doveSonoLeIstruzioni}`)));
 
   // La legenda in fondo allo schermo, come negli altri selettori: l'elenco e'
   // corto e fisso, ma il posto della legenda dev'essere sempre lo stesso.
@@ -282,6 +334,23 @@ export function configura({ ingresso = process.stdin, uscita = process.stdout } 
       // accorgi la volta dopo, quando il tasto che avevi configurato non fa piu'
       // niente.
       aggiornaImpostazioni(stato.valori);
+
+      // **L'interruttore della squadra e' anche il suo installatore.** Gli hook
+      // sono il motore: senza di loro l'impostazione accesa non fa niente, e
+      // finche' andavano aggiunti a mano in `settings.json` la funzione non si
+      // accendeva per nessuno. Acceso li mette, spento li toglie — lasciarli
+      // installati a fare da guardia spenta vorrebbe dire pagare un avvio di Node
+      // a ogni chiamata di strumento per una funzione che hai spento.
+      //
+      // Non lancia mai: un'installazione che non riesce non deve impedire di
+      // salvare le altre impostazioni. Cosa e' andato storto lo dice `cb squadra`,
+      // che e' il posto dove si va a guardare.
+      try {
+        allinea(stato.valori.squadra === true);
+      } catch {
+        // permessi, disco pieno, file di qualcun altro: `cb squadra` lo dira'
+      }
+
       risolvi(stato.valori);
     };
 
@@ -343,6 +412,37 @@ export function configura({ ingresso = process.stdin, uscita = process.stdout } 
     uscita.on('resize', ridisegna);
     ridisegna();
   });
+}
+
+// Apre le impostazioni da dentro un'altra schermata, e la rimette come stava.
+//
+// Le impostazioni non sono una sovrapposizione come le istruzioni: hanno un
+// campo di testo (il percorso) e una navigazione loro, e farle vivere dentro il
+// ciclo di ogni schermata vorrebbe dire riscrivere quella logica cinque volte.
+// Si prendono lo stdin per il tempo che restano aperte, quindi l'ascoltatore di
+// chi le apre va staccato prima, o i tasti arriverebbero a tutt'e due.
+//
+// Alla chiusura `configura` torna al buffer normale — e' una schermata che di
+// solito si apre da sola — mentre chi la chiama ci vive dentro: il buffer
+// alternativo va riaperto qui, o la schermata che torna a video si ritroverebbe
+// in mezzo allo storico del terminale.
+//
+// ingresso, uscita: gli stessi della schermata che chiama
+// suDati: il suo ascoltatore dei tasti, da staccare e riattaccare
+// ridisegna: il suo ridisegno, se e' agganciato al ridimensionamento
+// ritorna: Promise<{ lingua, radice, scorciatoia, titoliAi, squadra }>
+export async function apriImpostazioni({ ingresso, uscita, suDati, ridisegna } = {}) {
+  if (suDati) ingresso.removeListener('data', suDati);
+  if (ridisegna) uscita.removeListener('resize', ridisegna);
+  try {
+    return await configura({ ingresso, uscita });
+  } finally {
+    uscita.write('\x1b[?1049h\x1b[?25l'); // schermo alternativo, cursore nascosto
+    if (ingresso.isTTY) ingresso.setRawMode(true);
+    ingresso.resume();
+    if (suDati) ingresso.on('data', suDati);
+    if (ridisegna) uscita.on('resize', ridisegna);
+  }
 }
 
 // Prova della schermata senza avviare Claude: `node src/configura.js`.

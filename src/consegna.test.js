@@ -12,6 +12,10 @@ import assert from 'node:assert/strict';
 
 process.env.CB_CODA = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-consegna-'));
 process.env.CB_LIMITI = path.join(process.env.CB_CODA, 'limiti.json');
+// E le impostazioni si dirottano lo stesso: senza, le prove leggerebbero quelle
+// **vere** di chi le esegue, e un valore salvato sul suo computer basterebbe a
+// farle fallire da lui e non qui.
+process.env.CB_IMPOSTAZIONI = path.join(process.env.CB_CODA, 'impostazioni.json');
 
 const { Wrapper } = await import('./wrapper.js');
 const { scriviCoda, leggiCoda } = await import('./coda.js');
@@ -19,7 +23,10 @@ const { scriviCoda, leggiCoda } = await import('./coda.js');
 // Scrive i limiti come li scriverebbe la statusline: `fraMinuti` quanto manca al
 // reset, `usato` la percentuale consumata (100 = finestra finita). `null` cancella
 // il file, cioe' la statusline non e' agganciata.
-function limiti(fraMinuti, usato = 20) {
+// scrittoIl: quando la statusline li ha scritti, in secondi epoch. Per difetto
+// adesso; passandolo indietro nel tempo si simula il file rimasto dal vecchio
+// account, che e' il caso che conta dopo un cambio.
+function limiti(fraMinuti, usato = 20, scrittoIl = Math.floor(Date.now() / 1000)) {
   if (fraMinuti === null) {
     fs.rmSync(process.env.CB_LIMITI, { force: true });
     return;
@@ -28,6 +35,7 @@ function limiti(fraMinuti, usato = 20) {
     process.env.CB_LIMITI,
     JSON.stringify({
       cinqueOre: { usato, resetIl: Math.floor(Date.now() / 1000) + fraMinuti * 60 },
+      scrittoIl,
     }),
     'utf8',
   );
@@ -57,6 +65,18 @@ function wrapperFinto(sessione) {
     resize: () => {},
     kill: () => {},
   };
+  // Nel wrapper vero l'invio parte in una scrittura a parte, un decimo di secondo
+  // dopo il testo (vedi `mandaPrompt`): attaccato in coda a un blocco lungo il
+  // CLI lo legge come a capo di un incolla e il prompt resta nella barra. Qui si
+  // ricompone subito, perche' a queste prove interessa **cosa** arriva a Claude e
+  // non con quale tempistica — e aspettare il ritardo in diciotto prove le
+  // renderebbe lente per niente. Che l'invio sia staccato lo verifica
+  // testLInvioNonSiAttaccaAlTesto, che usa quello vero.
+  wrapper.mandaPrompt = (testo) => {
+    wrapper.processo.write(SVUOTA_BARRA);
+    wrapper.processo.write(`${testo}\r`);
+  };
+
   return { wrapper, scritto, tutto };
 }
 
@@ -123,19 +143,17 @@ function testNonInterrompeChiStaScrivendo() {
   assert.deepEqual(scritto, ['non devi partire adesso\r'], 'smesso di scrivere, parte');
 }
 
-// Con una schermata di cb aperta i tasti sono per cb, non per Claude: iniettare
-// li' dentro scriverebbe nel pty mentre l'utente guarda tutt'altro.
-function testConLOverlayApertoNonParte() {
+// Con una schermata di cb aperta la coda parte lo stesso: il prompt si scrive nel
+// pty di Claude, non nello stdin che la schermata si e' presa, quindi non c'e'
+// niente da cui difendersi — e un turno saltato perche' stavi guardando l'albero
+// sarebbe un turno perso per niente.
+function testConLOverlayApertoParteLoStesso() {
   const { wrapper, scritto } = wrapperFinto('s3');
   scriviCoda('s3', ['aspetta']);
 
   wrapper.inOverlay = true;
   wrapper.consegnaCoda();
-  assert.deepEqual(scritto, [], 'con l overlay aperto non si consegna');
-
-  wrapper.inOverlay = false;
-  wrapper.consegnaCoda();
-  assert.deepEqual(scritto, ['aspetta\r'], 'chiuso l overlay, parte');
+  assert.deepEqual(scritto, ['aspetta\r'], 'con l overlay aperto si consegna lo stesso');
 }
 
 // Gli interruttori valgono anche qui, e non solo nell'hook: dentro cb la
@@ -238,108 +256,6 @@ async function testLaNotaFinisceNellaBarraSenzaInvio() {
   assert.deepEqual(terza.tutto, [], 'tornando indietro la barra non si tocca');
 }
 
-// Il prompt del reset: parte all'ora in cui la finestra dei token riparte, e va
-// **acceso**. Spento non deve accadere niente, nemmeno un timer che gira.
-function testSpentoNonMandaNiente() {
-  const { wrapper, scritto } = wrapperFinto('r1');
-  limiti(90);
-  delete process.env.CB_PROMPT_RESET;
-
-  wrapper.programmaPromptDelReset();
-  assert.equal(wrapper.timerReset, null, 'spento non arma nessuna sveglia');
-
-  // E anche chiamandolo a mano non scrive: l impostazione si ricontrolla allo
-  // scatto, perche' fra l armare e lo scattare passano ore.
-  wrapper.mandaPromptDelReset();
-  assert.deepEqual(scritto, [], 'e non scrive niente');
-}
-
-// Acceso, allo scatto scrive il prompt nella barra seguito da invio.
-function testAccesoMandaIlPrompt() {
-  const { wrapper, scritto } = wrapperFinto('r2');
-  limiti(90);
-  process.env.CB_PROMPT_RESET = '1';
-
-  wrapper.mandaPromptDelReset();
-  assert.equal(scritto.length, 1, 'un prompt solo');
-  assert.match(scritto[0], /^\[automatic\] The usage window just reset\./, 'si dichiara automatico');
-  assert.match(scritto[0], /continue it from where it stopped/, 'dice cosa fare se era stato tagliato');
-  assert.match(scritto[0], /reply with exactly: OK\r$/, 'e come costare poco se non serviva');
-
-  clearTimeout(wrapper.timerReset);
-  delete process.env.CB_PROMPT_RESET;
-}
-
-// `'0'` e `'false'` dall'ambiente sono stringhe vere: senza riconoscerle a mano
-// passerebbero per «acceso», che e' il contrario di quello che si e' scritto.
-function testZeroDallAmbienteSpegneDavvero() {
-  process.env.CB_PROMPT_RESET = '0';
-  const { wrapper, scritto } = wrapperFinto('r3');
-  limiti(90);
-  wrapper.mandaPromptDelReset();
-  assert.deepEqual(scritto, [], "'0' spegne");
-
-  process.env.CB_PROMPT_RESET = 'false';
-  wrapper.mandaPromptDelReset();
-  assert.deepEqual(scritto, [], "'false' pure");
-
-  delete process.env.CB_PROMPT_RESET;
-}
-
-// Mentre l'utente scrive si rimanda: iniettare in quel momento mescolerebbe il
-// prompt automatico al testo che ha in mano, e l'invio manderebbe il miscuglio.
-// Stessa cosa con una schermata di cb aperta.
-function testNonIniettaAddossoAChiScrive() {
-  process.env.CB_PROMPT_RESET = '1';
-  const { wrapper, scritto } = wrapperFinto('r4');
-  limiti(90);
-
-  wrapper.ultimoTasto = Date.now();
-  wrapper.mandaPromptDelReset();
-  assert.deepEqual(scritto, [], 'con un tasto appena battuto aspetta');
-
-  wrapper.ultimoTasto = 0;
-  wrapper.inOverlay = true;
-  wrapper.mandaPromptDelReset();
-  assert.deepEqual(scritto, [], 'e con una schermata di cb aperta pure');
-
-  wrapper.inOverlay = false;
-  wrapper.mandaPromptDelReset();
-  assert.equal(scritto.length, 1, 'passata la finestra, parte');
-
-  clearTimeout(wrapper.timerReset);
-  delete process.env.CB_PROMPT_RESET;
-}
-
-// Dopo lo scatto la sveglia si riarma da sola per la finestra dopo: senza, il
-// prompt partirebbe una volta sola e poi mai piu'.
-function testDopoLoScattoSiRiarma() {
-  process.env.CB_PROMPT_RESET = '1';
-  const { wrapper } = wrapperFinto('r5');
-  limiti(90);
-
-  wrapper.mandaPromptDelReset();
-  assert.notEqual(wrapper.timerReset, null, 'la sveglia e di nuovo armata');
-
-  clearTimeout(wrapper.timerReset);
-  delete process.env.CB_PROMPT_RESET;
-}
-
-// Senza il file della statusline non si sa quando sia il reset: si riprova piu'
-// tardi invece di rinunciare, perche' al primo avvio quel file non c'e' ancora.
-function testSenzaLimitiRiprovaInveceDiRinunciare() {
-  process.env.CB_PROMPT_RESET = '1';
-  const { wrapper, scritto } = wrapperFinto('r6');
-  limiti(null);
-
-  wrapper.programmaPromptDelReset();
-  assert.notEqual(wrapper.timerReset, null, 'una sveglia c e, per riguardare');
-  assert.deepEqual(scritto, [], 'ma non ha mandato niente');
-
-  clearTimeout(wrapper.timerReset);
-  delete process.env.CB_PROMPT_RESET;
-}
-
 // Coi token **esauriti** la coda si sospende: un prompt consegnato adesso resta
 // senza risposta, cioe' e' speso. A 99 invece parte: la coda si ferma quando i
 // token sono finiti, non quando stanno per finire.
@@ -376,35 +292,10 @@ function testLaFinestraNuovaDaSolaNonRiattivaLaCoda() {
   assert.deepEqual(testi('p2'), ['aspetta il mio via'], 'e il prompt e ancora li');
 }
 
-// Col prompt automatico acceso, la coda riparte **insieme** a quello: e' lui il
-// segnale che la finestra nuova e' cominciata, e aspettare anche un invio
-// dell'utente vorrebbe dire tenerla ferma per niente.
-function testConIlPromptAutomaticoLaCodaRipartelInsieme() {
-  process.env.CB_PROMPT_RESET = '1';
-  const { wrapper, scritto } = wrapperFinto('p3');
-  scriviCoda('p3', ['riprendi da qui']);
-
-  limiti(90, 100);
-  wrapper.consegnaCoda();
-  assert.equal(wrapper.codaSospesa, true, 'sospesa');
-
-  limiti(300, 5); // finestra ripartita
-  wrapper.mandaPromptDelReset();
-  assert.equal(wrapper.codaSospesa, false, 'il prompt del reset la riattiva');
-  assert.match(scritto[0], /^\[automatic\]/, 'e il primo a partire e il prompt automatico');
-
-  wrapper.consegnaCoda();
-  assert.deepEqual(scritto[1], 'riprendi da qui\r', 'poi riparte la coda');
-
-  clearTimeout(wrapper.timerReset);
-  delete process.env.CB_PROMPT_RESET;
-}
-
-// Col prompt automatico spento, la riattiva il primo invio dell'utente — ma solo
-// a finestra ripartita: prima del reset i token sono ancora finiti, e la coda
-// tornerebbe a sospendersi al controllo dopo.
-function testSenzaPromptAutomaticoLaRiattivaIlPrimoInvio() {
-  delete process.env.CB_PROMPT_RESET;
+// A riattivare la coda e' il primo invio dell'utente — ma solo a finestra
+// ripartita: prima del reset i token sono ancora finiti, e la coda tornerebbe a
+// sospendersi al controllo dopo.
+function testLaRiattivaIlPrimoInvio() {
   const { wrapper, scritto } = wrapperFinto('p4');
   scriviCoda('p4', ['dopo il tuo via']);
 
@@ -432,25 +323,154 @@ function testSenzaPromptAutomaticoLaRiattivaIlPrimoInvio() {
   assert.deepEqual(testi('p4'), [], 'la coda si e svuotata');
 }
 
+// L'invio non si attacca al testo: parte in una scrittura sua, poco dopo.
+//
+// Un blocco lungo arrivato in un colpo solo il CLI lo legge come un incolla, e un
+// `\r` che sta **dentro** quel blocco diventa un a capo del testo invece del
+// tasto Invio: il prompt resta scritto nella barra, senza partire. Misurato su un
+// prompt di 154 caratteri consegnato dalla coda — quelli corti partivano, e per
+// questo non si era visto prima.
+async function testLInvioNonSiAttaccaAlTesto() {
+  const { wrapper, tutto } = wrapperFinto('p5');
+  delete wrapper.mandaPrompt; // qui serve quello vero, non la scorciatoia delle prove
+
+  const lungo = 'x'.repeat(154);
+  wrapper.mandaPrompt(lungo);
+
+  assert.deepEqual(tutto, [SVUOTA_BARRA, lungo], 'prima ctrl+u e il testo, senza invio');
+
+  await respiro(250);
+  assert.deepEqual(tutto, [SVUOTA_BARRA, lungo, '\r'], 'e l invio arriva dopo, da solo');
+}
+
+// Cambiando account o team la coda riparte, anche se il file dei limiti dice
+// ancora «esauriti».
+//
+// E' il caso per cui si cambia account: i token del primo sono finiti. La coda
+// pero' restava sospesa dietro a un limite che riguardava l'account di prima — e
+// il file resta quello finche' la statusline non gira di nuovo, cioe' fino alla
+// prima risposta dell'API del nuovo. Fra le due cose la coda era ferma per niente.
+async function testIlCambioDiAccountRiattivaLaCoda() {
+  const { wrapper, scritto } = wrapperFinto('p6');
+  scriviCoda('p6', ['riparti col nuovo account']);
+
+  // Scritti dieci secondi fa: sono i limiti del **vecchio** account, quelli che
+  // dopo il cambio restano sul disco finche' la statusline del nuovo non gira.
+  limiti(90, 100, Math.floor(Date.now() / 1000) - 10);
+  wrapper.consegnaCoda();
+  assert.deepEqual(scritto, [], 'a token esauriti si sospende');
+  assert.equal(wrapper.codaSospesa, true);
+
+  // Il cambio. Il file dei limiti resta com'era: e' del vecchio account, e la
+  // statusline del nuovo non ha ancora scritto.
+  wrapper.accountCambiato();
+  wrapper.ultimoTasto = 0;
+  wrapper.consegnaCoda();
+  assert.deepEqual(scritto, ['riparti col nuovo account\r'], 'col cambio la coda riparte');
+
+  // Ma i limiti **del nuovo** account contano: se sono davvero esauriti si
+  // risospende, o basterebbe cambiare account per ignorarli per sempre.
+  scriviCoda('p6', ['questo no']);
+  // Scritti **dopo** il cambio: e' la statusline del nuovo account che ha girato.
+  limiti(90, 100, Math.floor(Date.now() / 1000) + 2);
+  wrapper.consegnaCoda();
+  assert.equal(scritto.length, 1, 'i limiti nuovi la sospendono di nuovo');
+  assert.deepEqual(testi('p6'), ['questo no'], 'e il prompt resta in coda');
+
+  limiti(null); // le prove condividono il file: si lascia com'era
+}
+
+// Un processo nuovo riparte anche con la coda: e' il secondo modo in cui i token
+// tornano — chiudi e riapri, o cambi ramo — e la sospensione era d'istanza,
+// quindi un cambio ramo se la portava dietro.
+async function testUnProcessoNuovoRiattivaLaCoda() {
+  const { wrapper } = wrapperFinto('p7');
+  wrapper.eseguibile = 'claude.exe';
+  wrapper.creaProcesso = () => ({
+    onData: () => {},
+    onExit: () => {},
+    write: () => {},
+    kill: () => {},
+    resize: () => {},
+  });
+
+  limiti(90, 100);
+  wrapper.consegnaCoda();
+  assert.equal(wrapper.codaSospesa, true, 'sospesa');
+
+  wrapper.avviaClaude({ riprendi: 'sessione-nuova' });
+  assert.equal(wrapper.codaSospesa, false, 'il processo nuovo la riattiva');
+
+  limiti(null);
+}
+
+// **Se mandi tu un prompt, quello in coda se ne va.**
+//
+// La coda manda al posto tuo quando non ci sei. Se ci sei e scrivi tu, quel turno
+// l'hai preso: prima il prompt accodato partiva comunque al turno dopo, e chi
+// scriveva «continua» piu' in fretta della coda si ritrovava il doppione — che e'
+// il caso da cui questa prova e' nata.
+//
+// Le tre situazioni che **non** devono consumare sono la meta' importante: un
+// invio a vuoto non e' un prompt, e un invio battuto mentre Claude scrive e' una
+// risposta a una domanda, non un turno preso.
+async function testIlTuoPromptSiPrendeLoSlotDellaCoda() {
+  const { wrapper, scritto } = wrapperFinto('slot1');
+  scriviCoda('slot1', ['continua da dove eri']);
+  // I tasti che batti vengono inoltrati a Claude: senza zittire l'inoltro
+  // finirebbero in `scritto` insieme a cio' che manda la coda, e la prova
+  // guarderebbe le proprie dita invece del prompt automatico.
+  wrapper.inoltra = () => {};
+
+  // Fine turno: la coda si arma. Tu scrivi e mandi prima che scada la quiete.
+  wrapper.rimandaConsegna();
+  for (const c of 'continua tu') wrapper.gestisciInput(Buffer.from(c));
+  wrapper.gestisciInput(Buffer.from('\r'));
+
+  await respiro(1800);
+  assert.deepEqual(scritto, [], 'la coda non manda niente: il turno l hai preso tu');
+  assert.deepEqual(leggiCoda('slot1'), [], 'e il prompt e stato consumato');
+
+  // Un invio a vuoto non e' un prompt.
+  const vuoto = wrapperFinto('slot2');
+  scriviCoda('slot2', ['resta']);
+  vuoto.wrapper.ultimoOutput = Date.now() - 5000; // Claude fermo da un pezzo
+  vuoto.wrapper.gestisciInput(Buffer.from('\r'));
+  assert.deepEqual(testi('slot2'), ['resta'], 'un invio a vuoto non consuma');
+
+  // Un invio battuto mentre Claude scrive e' una risposta, non un turno preso.
+  const risposta = wrapperFinto('slot3');
+  scriviCoda('slot3', ['resta']);
+  risposta.wrapper.ultimoOutput = Date.now(); // sta scrivendo proprio adesso
+  risposta.wrapper.gestisciInput(Buffer.from('si'));
+  risposta.wrapper.gestisciInput(Buffer.from('\r'));
+  assert.deepEqual(testi('slot3'), ['resta'], 'rispondere a una domanda non consuma');
+
+  // Hai preso **un turno**, non la coda: con due accodati ne resta uno.
+  const due = wrapperFinto('slot4');
+  scriviCoda('slot4', ['uno', 'due']);
+  due.wrapper.ultimoOutput = Date.now() - 5000;
+  for (const c of 'faccio io il primo') due.wrapper.gestisciInput(Buffer.from(c));
+  due.wrapper.gestisciInput(Buffer.from('\r'));
+  assert.deepEqual(testi('slot4'), ['due'], 'ne consuma uno solo');
+}
+
 const prove = [
+  testIlTuoPromptSiPrendeLoSlotDellaCoda,
+  testLInvioNonSiAttaccaAlTesto,
   testMandaIlPrimoQuandoClaudeEFermo,
   testATokenEsauritiLaCodaSiSospende,
   testLaFinestraNuovaDaSolaNonRiattivaLaCoda,
-  testConIlPromptAutomaticoLaCodaRipartelInsieme,
-  testSenzaPromptAutomaticoLaRiattivaIlPrimoInvio,
-  testSpentoNonMandaNiente,
-  testAccesoMandaIlPrompt,
-  testZeroDallAmbienteSpegneDavvero,
-  testNonIniettaAddossoAChiScrive,
-  testDopoLoScattoSiRiarma,
-  testSenzaLimitiRiprovaInveceDiRinunciare,
+  testLaRiattivaIlPrimoInvio,
   testNonInterrompeChiStaScrivendo,
-  testConLOverlayApertoNonParte,
+  testConLOverlayApertoParteLoStesso,
   testLaBarraSiSvuotaPrima,
   testLaNotaFinisceNellaBarraSenzaInvio,
   testStopESaltaFermanoLaConsegna,
   testIlPromptSuPiuRigheSiIncolla,
   testLaConsegnaAspettaCheClaudeTaccia,
+  testIlCambioDiAccountRiattivaLaCoda,
+  testUnProcessoNuovoRiattivaLaCoda,
 ];
 
 for (const prova of prove) {

@@ -69,10 +69,41 @@ export const SPEGNI_MODI_INPUT = [
   '\x1b[?25h', // cursore visibile
 ].join('');
 
+// Richieste di accensione del protocollo kitty: ESC[>Nu (push) e ESC[=N;Mu (set).
+// Pop (ESC[<u) e domanda (ESC[?u) passano: senza niente acceso sono innocui, e
+// alla domanda il terminale risponde «flag 0», cosi' Claude sa di non averlo.
+const RE_KITTY_ACCENDI = /\x1b\[(?:>\d*|=\d*(?:;\d*)?)u/g;
+
+// Toglie dall'output di Claude la richiesta del protocollo kitty.
+//
+// Claude 2.1.3xx chiede `ESC[>5u`, e da Windows Terminal 1.25 il terminale la
+// onora (risponde `ESC[?5u`). Con kitty acceso i modificatori premuti da soli non
+// vengono piu' trasmessi, quindi le scorciatoie `ctrl+alt`/`ctrl+altgr` non
+// arrivano mai a cb. Tolta la richiesta resta win32-input-mode, come prima.
+// ponytail: una richiesta spezzata fra due blocchi di output passa; serve una coda come in osservaMouse se succede.
+// testo: output del pty, gia' stringa (senzaTitolo)
+// ritorna: lo stesso testo senza le richieste di accensione
+export function senzaKitty(testo) {
+  return testo.includes('\x1b[') ? testo.replace(RE_KITTY_ACCENDI, '') : testo;
+}
+
 // Bit dello stato modificatori di Windows (ControlKeyState).
 const ALT_PREMUTO = 0x0003; // destro | sinistro
 const CTRL_PREMUTO = 0x000c; // destro | sinistro
 const SHIFT_PREMUTO = 0x0010;
+// AltGr **e'** l'Alt destro: Windows lo consegna come Ctrl sinistro + Alt destro,
+// non come un tasto suo. Il bit serve a distinguerlo dall'Alt di sinistra, che e'
+// l'unica differenza fra le due combinazioni che si possono scegliere.
+const ALT_DESTRO = 0x0001;
+
+// Codici virtuali dei modificatori. Premuti da soli **arrivano** in
+// win32-input-mode (Ctrl da solo e' `ESC[17;29;0;1;8;1_`), ed e' quello che rende
+// possibile usarli come scorciatoia. Nelle altre codifiche non arrivano affatto:
+// vedi `scorciatoiaSoloModificatori`.
+const VK_CTRL = 16 + 1; // 17
+const VK_ALT = 18;
+const VK_SHIFT = 16;
+const VK_MODIFICATORI = new Set([VK_CTRL, VK_ALT, VK_SHIFT]);
 
 export const VK_ESCAPE = 27;
 // Codici virtuali delle frecce: sono quelli che manda win32-input-mode, e li
@@ -110,6 +141,24 @@ function modificatoriCsi(parametri) {
 
 // Codice virtuale del primo tasto funzione: VK_F2 = VK_F1 + 1, e cosi' via.
 const VK_F1 = 0x70;
+
+// Le impostazioni, da ogni schermata. Un tasto funzione e non una lettera perche'
+// deve valere anche dove si scrive testo — coda, note, il campo del percorso — e
+// li' una lettera e' una lettera. F12 e non F10/F11, che il terminale intercetta
+// per barra dei menu e schermo intero, ne' F2/F3/F4, che sono le scorciatoie
+// proposte per aprire l'albero (vedi SCORCIATOIE in impostazioni.js).
+const VK_F12 = VK_F1 + 11;
+
+// F5: manda alle note il testo non ancora inviato della barra di Claude
+// (src/ombra.js). Un tasto funzione per lo stesso motivo di F1/F12: deve
+// valere anche mentre si scrive un prompt, dove una lettera e' una lettera.
+export const VK_F5 = VK_F1 + 4;
+
+// Home/End: li rispecchia con precisione src/ombra.js (cursore a inizio o
+// fine testo). Sono i codici virtuali reali di Windows, non un'invenzione di
+// questo file — vedi il commento su VK_SINISTRA e gli altri.
+export const VK_HOME = 36;
+export const VK_END = 35;
 
 // Tasti funzione in codifica ANSI, nelle due forme che manda un terminale:
 // SS3 per i primi quattro (ESC OP..ESC OS) e CSI numerico per tutti
@@ -197,6 +246,7 @@ function tastoWin32(campi) {
     grezzo: codice > 0 ? String.fromCharCode(codice) : null,
     ctrl: (stato & CTRL_PREMUTO) !== 0,
     alt: (stato & ALT_PREMUTO) !== 0,
+    altDestro: (stato & ALT_DESTRO) !== 0, // cioe' AltGr
     shift: (stato & SHIFT_PREMUTO) !== 0,
     rilascio: kd === '0',
   };
@@ -375,6 +425,31 @@ export function analizzaScorciatoia(testo) {
   const pezzi = testo.trim().toLowerCase().split(/\s+/);
   const ripetizioni = pezzi.length > 1 && pezzi.every((p) => p === pezzi[0]) ? pezzi.length : 1;
   const parti = pezzi[0].split('+');
+
+  // Una scorciatoia fatta di **soli modificatori** (`ctrl+alt`, `ctrl+altgr`):
+  // non c'e' nessun tasto da premere insieme, sono loro il tasto. Si riconosce
+  // prima di tutto il resto, perche' qui `parti.pop()` prenderebbe un modificatore
+  // per il tasto finale e la scorciatoia risulterebbe ignota.
+  //
+  // `altgr` e' l'Alt destro: Windows lo manda come Ctrl+Alt destro, quindi
+  // `ctrl+altgr` si preme con quel tasto solo. Le due combinazioni **non** sono
+  // piu' distinte: chi sceglie i soli modificatori vuole aprire l'albero, e
+  // ricordarsi quale dei due Alt e' quello buono e' una distinzione che si paga a
+  // ogni pressione. `altgr` resta accettato in scrittura (impostazioni gia'
+  // salvate, CB_TASTO, --tasto) e vale esattamente come `alt`. La convivenza con
+  // la tastiera italiana la garantisce gia' `modificatoriScattano`: AltGr+o'
+  // scrive @ perche' in mezzo hai digitato, non perche' la scorciatoia sia un'altra.
+  const MODIFICATORI = ['ctrl', 'alt', 'altgr', 'shift'];
+  if (parti.length > 1 && parti.every((p) => MODIFICATORI.includes(p))) {
+    return {
+      soloModificatori: true,
+      ctrl: parti.includes('ctrl'),
+      alt: parti.includes('alt') || parti.includes('altgr'),
+      shift: parti.includes('shift'),
+      ripetizioni: 1,
+    };
+  }
+
   const tasto = parti.pop();
 
   const scorciatoia = {
@@ -396,6 +471,72 @@ export function analizzaScorciatoia(testo) {
   }
 
   return scorciatoia;
+}
+
+// Vero se la combinazione richiesta e' tutta giu' in questo istante.
+//
+// Un modificatore chiesto e assente esclude. **AltGr non si distingue dall'Alt
+// sinistro**: il bit `alt` di Windows li copre tutt'e due, quindi `ctrl+alt`
+// scatta con l'uno come con l'altro. E' voluto — erano due voci separate, e chi
+// ne sceglieva una si trovava il tasto vicino muto senza sapere perche'. Che su
+// una tastiera italiana AltGr resti il tasto di @ e # lo garantisce
+// `modificatoriScattano`, che scatta solo se in mezzo non hai digitato niente.
+// tasto: descrittore da tokenizza
+// scorciatoia: analizzaScorciatoia con soloModificatori
+function combinazioneGiu(tasto, scorciatoia) {
+  if (scorciatoia.ctrl && !tasto.ctrl) return false;
+  if (scorciatoia.alt && !tasto.alt) return false;
+  if (scorciatoia.shift && !tasto.shift) return false;
+  return true;
+}
+
+// Stato da conservare fra una lettura e l'altra per le scorciatoie di soli
+// modificatori: se la combinazione e' stata raggiunta, e se nel frattempo e'
+// stata usata per digitare.
+export function statoModificatoriIniziale() {
+  return { raggiunta: false, sporcata: false };
+}
+
+// Vero se una scorciatoia di soli modificatori e' scattata in questa lettura.
+//
+// Scatta **al rilascio, e solo se in mezzo non hai digitato niente**. E' l'unico
+// modo perche' una combinazione senza tasto convivesse con la tastiera italiana:
+// `AltGr+ò` fa @, e la pressione di AltGr e' identica a quella della scorciatoia
+// — a distinguerle e' solo quello che succede dopo. Chi preme e scrive sta
+// scrivendo; chi preme e lascia voleva l'albero.
+//
+// E' anche il motivo per cui non serve nessuna attesa: la decisione la prende il
+// rilascio, che arriva quando arriva.
+//
+// token: array prodotto da tokenizza
+// scorciatoia: analizzaScorciatoia con soloModificatori
+// stato: mutato, da statoModificatoriIniziale()
+// ritorna: true se va aperto l'albero
+export function modificatoriScattano(token, scorciatoia, stato) {
+  let scatta = false;
+
+  for (const voce of token) {
+    const tasto = voce.tasto;
+    if (!tasto) continue; // mouse e sequenze: non sono digitazione
+
+    if (!VK_MODIFICATORI.has(tasto.vk)) {
+      // Un tasto vero premuto mentre i modificatori sono giu': li stai usando per
+      // scrivere, non per aprire niente.
+      if (!tasto.rilascio) stato.sporcata = true;
+      continue;
+    }
+
+    if (tasto.rilascio) {
+      if (stato.raggiunta && !stato.sporcata) scatta = true;
+      stato.raggiunta = false;
+      stato.sporcata = false;
+      continue;
+    }
+
+    if (combinazioneGiu(tasto, scorciatoia)) stato.raggiunta = true;
+  }
+
+  return scatta;
 }
 
 // Verifica se un tasto premuto corrisponde alla scorciatoia.
@@ -423,8 +564,8 @@ export function corrisponde(tasto, scorciatoia) {
   return false;
 }
 
-const VK_INVIO = 13;
-const VK_BACKSPACE = 8;
+export const VK_INVIO = 13;
+export const VK_BACKSPACE = 8;
 
 // Direzione associata a ogni freccia, per non far girare i codici virtuali
 // fino a chi disegna l'albero.
@@ -491,8 +632,10 @@ export function azioniTesto(dati) {
       else if (voce.tasto.vk === VK_BACKSPACE) azioni.push({ tipo: 'cancella' });
       else if (voce.tasto.vk === VK_ESCAPE) azioni.push({ tipo: 'annulla' });
       // Anche in un campo di testo le istruzioni restano raggiungibili: F1 non
-      // e' un carattere, quindi non c'e' niente da contendere.
+      // e' un carattere, quindi non c'e' niente da contendere. Vale lo stesso per
+      // le impostazioni su F12.
       else if (voce.tasto.vk === VK_F1) azioni.push({ tipo: 'istruzioni' });
+      else if (voce.tasto.vk === VK_F12) azioni.push({ tipo: 'impostazioni' });
       else if (voce.tasto.grezzo && !voce.tasto.ctrl && !voce.tasto.alt) {
         azioni.push({ tipo: 'carattere', valore: voce.tasto.grezzo });
       }
@@ -590,6 +733,7 @@ export function azioniTastiera(dati) {
       else if (voce.tasto.vk === VK_CANC) azioni.push({ tipo: 'esci' });
       else if (voce.tasto.vk === VK_ESCAPE) azioni.push({ tipo: 'annulla' });
       else if (voce.tasto.vk === VK_F1) azioni.push({ tipo: 'istruzioni' });
+      else if (voce.tasto.vk === VK_F12) azioni.push({ tipo: 'impostazioni' });
       else if (DIREZIONE[voce.tasto.vk]) {
         azioni.push({ tipo: 'freccia', valore: DIREZIONE[voce.tasto.vk] });
       } else if (
@@ -653,16 +797,32 @@ export function azioniTastiera(dati) {
 // gestisce li ignora: il selettore delle cartelle non sa che farsene di
 // "conversazione", e l'albero dentro la sessione non sa che farsene di "modo".
 const COMANDI_LETTERA = {
+  // `r` e' "riparti da un'altra parte", ed e' la stessa domanda nelle due
+  // schermate in cui compare: nel navigatore delle cartelle alterna la ripresa e
+  // l'avvio da zero, nell'albero apre quel navigatore. Il comando resta uno solo
+  // — una lettera ne produce uno — e ogni schermata lo legge a modo suo.
   r: 'modo',
   ' ': 'apri',
-  c: 'conversazione', // apre il navigatore delle cartelle: cartella e conversazione
+  // `c` copia negli appunti il prompt su cui sta il cursore. Prima apriva il
+  // navigatore delle cartelle, che ora sta su `r`: guardando un prompt la cosa
+  // che si vuole fare e' copiarlo, e la lettera dev'essere quella che lo dice.
+  c: 'copia',
   m: 'profilo', // rilancia la stessa conversazione con altre variabili d'ambiente
   p: 'coda', // la coda dei prompt che partono da soli a fine turno
   n: 'note', // le note della cartella di lavoro, non della singola conversazione
+  l: 'squadra', // chi altro sta lavorando in questa cartella, e cosa ha in mano
+  // Libera un file preso da un'altra istanza. Vale solo nella schermata della
+  // squadra; le altre lo ignorano, perche' ogni applicaAzione ha un ramo di
+  // scarto. Sta su "x" e non su "canc": canc esce da tutto, in ogni schermata.
+  x: 'libera',
   i: 'istruzioni', // la pagina che spiega la schermata da cui la si apre
+  // Una cartella nuova dentro quella scelta. Sul segno e non su una lettera
+  // perche' le lettere di comando sono finite, e perche' "+" dice da se' che
+  // aggiunge: chi lo preme per caso in un'altra schermata non fa niente.
+  '+': 'nuova',
 };
 
-const VK_CANC = 46;
+export const VK_CANC = 46;
 // Canc nelle codifiche ANSI. tokenizza lo lascia fra i byte non riconosciuti:
 // la sua forma e' quella dei tasti funzione (ESC[<n>~) ma il 3 non e' un F.
 // I modificatori arrivano come parametro in mezzo: ESC[3;5~ e' ctrl+canc.
@@ -755,6 +915,8 @@ export function azioniCoda(dati) {
         // Le istruzioni qui stanno su F1 e non su "i": accanto a un campo di
         // testo la i e' una lettera del prompt che stai scrivendo.
         azioni.push({ tipo: 'istruzioni' });
+      } else if (voce.tasto.vk === VK_F12) {
+        azioni.push({ tipo: 'impostazioni' });
       } else if (voce.tasto.grezzo && !voce.tasto.ctrl && !voce.tasto.alt) {
         azioni.push({ tipo: 'carattere', valore: voce.tasto.grezzo });
       }
@@ -841,6 +1003,7 @@ export function azioniNote(dati) {
       else if (voce.tasto.ctrl && voce.tasto.vk === VK_SPAZIO) azioni.push({ tipo: 'segna' });
       // Come nella coda: qui la i e' una lettera, quindi le istruzioni sono su F1.
       else if (voce.tasto.vk === VK_F1) azioni.push({ tipo: 'istruzioni' });
+      else if (voce.tasto.vk === VK_F12) azioni.push({ tipo: 'impostazioni' });
       else if (voce.tasto.grezzo && !voce.tasto.ctrl && !voce.tasto.alt) {
         azioni.push({ tipo: 'carattere', valore: voce.tasto.grezzo });
       }
@@ -889,13 +1052,14 @@ export function azioniNavigazione(dati) {
 
   for (const voce of tokenizza(dati)) {
     // Come in azioniTastiera: qui non si scrive, e un incolla letto lettera per
-    // lettera aprirebbe schermate a caso — "c" e "p" sono comandi.
+    // lettera aprirebbe schermate a caso — "r" e "p" sono comandi.
     if (voce.incolla !== undefined) continue;
     if (voce.tasto) {
       if (voce.tasto.rilascio) continue; // il rilascio non e' un comando
       const direzione = DIREZIONE[voce.tasto.vk];
       if (direzione) azioni.push(direzione);
       else if (voce.tasto.vk === VK_F1) azioni.push('istruzioni');
+      else if (voce.tasto.vk === VK_F12) azioni.push('impostazioni');
       else if (voce.tasto.vk === VK_INVIO) azioni.push('conferma');
       else if (voce.tasto.vk === VK_CANC) azioni.push('esci');
       else if (voce.tasto.vk === VK_ESCAPE) azioni.push('annulla');
@@ -954,6 +1118,43 @@ export function contieneInvio(token) {
     if (voce.tasto) return voce.tasto.vk === VK_INVIO && !voce.tasto.rilascio;
     if (voce.incolla !== undefined) return false;
     return voce.bytes?.includes?.(0x0d) ?? false;
+  });
+}
+
+// Vero se in questa lettura c'e' del **testo digitato**, non solo tasti di
+// controllo.
+//
+// Serve a distinguere «ho scritto un prompt e l'ho mandato» da «ho premuto invio
+// per rispondere a una domanda» o da un invio a vuoto sulla barra: e' la
+// differenza fra prendersi lo slot della coda e non prenderselo. Un incolla conta
+// come testo — e' il modo piu' comune di mandare un prompt lungo.
+//
+// I rilasci non contano, come in `contieneInvio`: un tasto ne produce due eventi.
+// token: quelli di tokenizza()
+// ritorna: true se c'e' almeno un carattere stampabile
+export function contieneTesto(token) {
+  return token.some((voce) => {
+    if (voce.incolla !== undefined) return voce.incolla.trim().length > 0;
+
+    if (voce.tasto) {
+      if (voce.tasto.rilascio) return false;
+      const carattere = voce.tasto.grezzo ?? voce.tasto.carattere;
+      // I caratteri di controllo (invio, tab, backspace…) arrivano qui come
+      // codepoint bassi: non sono testo, sono comandi.
+      return typeof carattere === 'string' && carattere.length > 0 && carattere >= ' ';
+    }
+
+    // **I byte grezzi vanno guardati lo stesso.** Su un terminale che non manda
+    // win32-input-mode una lettera non diventa un `tasto`: resta un token non
+    // riconosciuto, e guardando solo `tasto` un prompt digitato non risultava
+    // testo affatto. E' la stessa trappola che `contieneInvio` gia' evitava, ed
+    // e' cascata la prima verifica.
+    //
+    // Le sequenze di controllo cominciano con ESC e dentro hanno caratteri
+    // stampabili (`[`, `A`): non sono testo, sono frecce e tasti funzione.
+    const bytes = voce.bytes;
+    if (!bytes?.length || bytes[0] === 0x1b) return false;
+    return [...bytes].some((b) => (b >= 0x20 && b !== 0x7f) || b >= 0xa0);
   });
 }
 

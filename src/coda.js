@@ -501,6 +501,15 @@ export function apriCoda({ sessione, ingresso = process.stdin, uscita = process.
       stato.cursore = [...stato.testo].length;
     };
 
+    // Le impostazioni, da qui come da ogni altra schermata (f12). Quello che
+    // stavi scrivendo resta nel campo: lo stato di questa schermata non si tocca.
+    const vaiAlleImpostazioni = () => {
+      ingresso.removeListener('data', suDati);
+      import('./configura.js')
+        .then(({ apriImpostazioni }) => apriImpostazioni({ ingresso, uscita, suDati, ridisegna }))
+        .then(ridisegna);
+    };
+
     const chiudi = (dove) => {
       ingresso.removeListener('data', suDati);
       uscita.removeListener('resize', ridisegna);
@@ -528,6 +537,7 @@ export function apriCoda({ sessione, ingresso = process.stdin, uscita = process.
           istruzioni.apri();
           return ridisegna();
         }
+        if (azione.tipo === 'impostazioni') return vaiAlleImpostazioni();
         // Quello che si scrive entra nel punto del cursore, non per forza in
         // fondo: le frecce ← → lo muovono, e senza inserire li' correggere una
         // lettera in mezzo a un prompt lungo vorrebbe dire cancellare tutto

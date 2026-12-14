@@ -69,41 +69,6 @@ export function muovi(testo, cursore, direzione) {
 
 // Margine fra il cursore e il bordo destro della finestra: senza, scrivendo si
 // starebbe sempre sull'orlo, e di quello che viene dopo non si vedrebbe niente.
-const MARGINE = 6;
-
-// La parte di testo da mostrare in un campo alto una riga sola.
-//
-// Serve dove il testo puo' essere piu' largo dello spazio: il campo della coda e
-// il titolo di una nota. Mostrarlo intero non e' un'opzione — una riga piu'
-// larga del suo riquadro esce dal bordo e il terminale la manda a capo,
-// sfasando tutto il disegno sotto (successo davvero: un titolo lungo usciva dal
-// riquadro delle note).
-//
-// La finestra segue il cursore invece di mostrare sempre la coda del testo:
-// correggendo una parola in mezzo, una finestra ferma in fondo lascerebbe il
-// cursore fuori schermo, cioe' a scrivere alla cieca.
-// testo: contenuto del campo
-// cursore: posizione dentro al testo
-// larghezza: colonne disponibili
-// ritorna: { testo, cursore, prima, dopo } — `prima`/`dopo` dicono se si e'
-//          tagliato di qua o di la', per annunciarlo con un segno
-export function finestra(testo, cursore, larghezza) {
-  const caratteri = [...testo];
-  const dove = dentro(testo, cursore);
-  const spazio = Math.max(1, larghezza);
-  if (caratteri.length <= spazio) {
-    return { testo, cursore: dove, prima: false, dopo: false };
-  }
-
-  const da = Math.max(0, Math.min(dove - spazio + MARGINE, caratteri.length - spazio));
-  return {
-    testo: caratteri.slice(da, da + spazio).join(''),
-    cursore: dove - da,
-    prima: da > 0,
-    dopo: da + spazio < caratteri.length,
-  };
-}
-
 // Il testo con il glifo del cursore infilato al suo posto, pronto da disegnare.
 //
 // Il glifo si **infila** e non copre il carattere sotto: coprirlo vorrebbe dire

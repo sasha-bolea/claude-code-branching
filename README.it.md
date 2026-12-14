@@ -85,24 +85,28 @@ npm link          # rende `cb` disponibile da qualsiasi cartella
 
 ## Primo avvio
 
-La prima volta che lanci `cb` ti fa tre domande, una volta sola:
+La prima volta che lanci `cb` ti fa le sue domande, una volta sola:
 
 ```
   cb  impostazioni
   si scelgono una volta — cb --impostazioni per tornarci
 
-  ▸ lingua              italiano
-    cartella di lavoro  ~\Documents\REPOSITORY
-    scorciatoia         f2
+  ▸ lingua                    italiano
+    cartella di lavoro        ~\Documents\REPOSITORY
+    scorciatoia               f2
+    prompt al cambio profilo  spento
 
     fatto
+
+  i apre le istruzioni di ogni schermata (f1 dove si scrive testo), barra o non barra
 
   ↑↓ scegli l'impostazione   ←→ cambia   invio agisce sulla riga   esc tieni queste
 ```
 
 `↑↓` passano da un'impostazione all'altra, `←→` cambiano il valore, invio agisce sulla riga
 dove sei — sulla cartella di lavoro apre l'albero delle cartelle. Esc tiene quello che vedi:
-la schermata non torna più da sola, si riapre con `cb --impostazioni`.
+la schermata non torna più da sola, si riapre con `f12` da qualunque schermata di cb, o con
+`cb --impostazioni`.
 
 Le impostazioni stanno in `~/.claude/cb/impostazioni.json`. Le variabili d'ambiente
 continuano a vincere su di esse, quindi niente di quanto scritto sotto cambia.
@@ -142,7 +146,7 @@ hai scelto**.
 `~/.claude/cb/impostazioni.json` (`promptDaRimandare`) e il menu si apre già così le volte
 dopo.
 
-Riprendendo una conversazione da fuori (`cb -r`, `cb --scegli`, il tasto `c`) la scelta
+Riprendendo una conversazione da fuori (`cb -r`, `cb --scegli`, il tasto `r`) la scelta
 sul prompt si fa lo stesso, frecce comprese: sparisce solo la casella. Lì vale per quella
 volta, e si riparte **sempre** da «resta inviato» — una preferenza ricordata deciderebbe per
 te proprio riaprendo una conversazione di mesi fa, cioè quando non te ne ricordi.
@@ -162,7 +166,7 @@ Con `--senza-file` la voce preselezionata diventa «solo la conversazione».
 ```
 cb                      Claude avvolto: Esc Esc apre l'albero
 cb --scegli             prima chiede cartella e conversazione (vedi sotto)
-cb --tasto f2           altra scorciatoia ("f2", "esc esc", "ctrl+shift+b")
+cb --tasto f2           altra scorciatoia ("f2", "esc esc", "ctrl+alt")
 cb --senza-file         cambiando ramo NON ripristina i file, solo la conversazione
 cb --profilo <nome>     lancia con un profilo di variabili (vedi «Profili»)
 cb --tasti              stampa i byte dei tasti premuti (diagnosi)
@@ -182,14 +186,15 @@ cb --version            numero di versione
 
 | Variabile | A cosa serve |
 |---|---|
-| `CB_TASTO` | la scorciatoia che apre l'albero (`f2`, `esc esc`, `ctrl+shift+b`) |
+| `CB_TASTO` | la scorciatoia che apre l'albero (`f2`, `esc esc`, `ctrl+alt`) |
 | `CB_LINGUA` | lingua dell'interfaccia: `it` o `en`. Senza, decide il locale di sistema |
 | `CB_RADICE` | radice dell'albero delle cartelle (default `~/Documents/REPOSITORY`, altrimenti la home) |
 | `CB_CLAUDE_EXE` | percorso completo dell'eseguibile di Claude Code, per installazioni non standard |
 | `CB_CARTELLA_SCELTA` | file in cui cb scrive la cartella scelta, per la shell chiamante |
 | `CB_IMPOSTAZIONI` | percorso del file delle impostazioni, se lo vuoi altrove |
 | `CB_GIORNI_PULIZIA` | età in giorni di ciò che la pulizia automatica toglie (default `60`, con `0` si spegne) |
-| `CB_PROMPT_RESET` | con `1` accende il prompt automatico al reset della finestra (di suo spento) |
+| `CB_TITOLI_AI` | con `1` fa dare un nome alle conversazioni dall'AI (di suo spento) |
+| `CB_SQUADRA` | con `0` spegne la squadra sulla cartella senza toccare `settings.json` |
 | `CB_LIMITI` | percorso del file in cui la statusline salva i limiti d'uso |
 
 Ordine di precedenza, per tutte: **variabile d'ambiente → file delle impostazioni → predefinito.**
@@ -211,10 +216,36 @@ fork ne crea uno nuovo, i rami della stessa conversazione compaiono come convers
 diverse. Qui le sessioni si raggruppano per uuid di radice, e una conversazione è tutto il
 suo albero.
 
-Le stesse due schermate si riaprono a sessione avviata premendo `c` — dall'albero, o
+#### Il nome delle conversazioni (spento di suo)
+
+Nell'elenco una conversazione si riconosce dal titolo, e Claude Code ne scrive uno di rado —
+misurato sulle sessioni di questo disco: 17 su 272. Per tutte le altre resta l'**ultimo
+prompt**, che dice a cosa stavi lavorando ma è una frase a metà: «buonanotte push» non è il
+nome di niente.
+
+Acceso l'interruttore `nomi delle chat con ai` in `cb --impostazioni` (oppure
+`titoliAi: true` nel file, o `CB_TITOLI_AI=1` per una volta), cb chiede il nome a Claude:
+una riga a conversazione — il primo prompt e l'ultimo — e in cambio cinque parole. «buonanotte
+push» diventa «Rimuovere pulsanti duplicati».
+
+È **spento di suo** perché spende token tuoi, come gli altri due interruttori. Quanto poco:
+
+- **una chiamata sola** per tutte le conversazioni senza nome, non una per conversazione — di
+  `claude -p` il costo è quasi tutto fisso, quindi venti nomi costano quanto uno;
+- il modello è **haiku**, e la chiamata parte senza definizioni degli strumenti, senza server
+  MCP e senza il tuo `CLAUDE.md`: sono 243 token invece di 38.905, misurati sulla stessa
+  domanda. Mezzo millesimo di dollaro invece di otto centesimi;
+- il nome si genera **una volta sola** e resta in `~/.claude/cb/titoli.json`: riaprendo
+  l'elenco non si spende più niente.
+
+Parte quando l'elenco è già a video e i nomi compaiono quando arrivano (una ventina di secondi):
+la schermata non aspetta, e se Claude non risponde restano i prompt di prima.
+
+Le stesse due schermate si riaprono a sessione avviata premendo `r` — dall'albero, o
 dall'avviso che compare quando un transcript ancora non c'è. Porta al navigatore delle
-cartelle, e lì `r` alterna la ripresa di una conversazione e l'avvio di una nuova. Così
-si cambia conversazione, si cambia progetto o si riparte da zero senza chiudere Claude.
+cartelle, dove lo stesso `r` alterna la ripresa di una conversazione e l'avvio di una
+nuova: è la stessa domanda — da dove riparti — posta un passo più avanti. Così si cambia
+conversazione, si cambia progetto o si riparte da zero senza chiudere Claude.
 
 **`+` crea una cartella** dentro quella scelta: si scrive il nome, invio la fa. Il cursore ci
 va sopra, ma sceglierla resta un gesto a parte — per quello serve invio. Un nome che non si può
@@ -239,6 +270,21 @@ intercetta per la barra dei menu e lo schermo intero. Le combinazioni con Ctrl s
 tutte prese: dall'editing (`ctrl+a/e/k/u/w`), dalla cronologia (`ctrl+r`), dai comandi di
 Claude Code (fra cui `ctrl+g`), e `ctrl+s`/`ctrl+q` sono il controllo di flusso del
 terminale — con quelli lo schermo si blocca.
+
+**I soli modificatori: `ctrl+alt`.** Non c'è nessun tasto da premere insieme, sono loro la
+scorciatoia: si premono e si **lasciano senza digitare niente in mezzo**. Quel «senza digitare
+niente» è tutto il trucco, ed è ciò che la rende usabile su una tastiera italiana: `AltGr+ò`
+fa `@`, e la pressione di AltGr è identica a quella della scorciatoia — a distinguerle è solo
+quello che succede dopo. Chi preme e scrive sta scrivendo; chi preme e lascia voleva l'albero.
+
+**Vale anche AltGr**, che Windows manda **come** Ctrl + Alt destro: l'albero si apre con l'uno
+come con l'altro. Erano due voci separate, e sceglierne una lasciava muto il tasto vicino senza
+spiegare perché. `@` e `#` sono al sicuro in tutt'e due i casi: a proteggerli è la regola del
+«dopo non scrivi nulla», non quale Alt hai premuto.
+
+⚠️ Funziona solo dove il terminale manda i modificatori premuti **da soli**, cioè in
+win32-input-mode (Windows Terminal). Altrove non arrivano affatto, e resteresti senza
+scorciatoia: la schermata delle impostazioni lo dice mentre la scegli.
 
 `<sessione>` accetta id completo, prefisso di id, o percorso del `.jsonl`.
 
@@ -271,7 +317,7 @@ storia che quel punto porta con sé fino alla radice.
     24-07 15:10  facciamo la lista dei clienti
 
   ──────────────────────────────────────────────────────────────────────
-  ←→↑↓ wasd scegli il punto   invio riparti   p coda   n note   i istruzioni   esc/canc esci
+  ←→↑↓ wasd scegli il punto   invio riparti   c copia   p coda   n note   esc/canc esci
 ```
 
 Nell'albero ci sono solo i prompt che hai scritto tu. Le notifiche dei task in background,
@@ -285,6 +331,11 @@ risposta che ti porti dietro è monca.
 stessa biforcazione. In alternativa `a` `d` e `w` `s`, se la mano preferisce restare sulle
 lettere. Il cursore parte da dove sei adesso. Invio fa nascere un ramo nuovo da quel punto:
 quello di prima resta dov'è.
+
+**`c` copia il prompt su cui sta il cursore**, e in fondo a destra compare «copiato» per un
+attimo. Copia il testo **intero**, a capo compresi: il riquadro ne mostra tre righe, e
+selezionarlo col mouse ti darebbe solo quelle. Se la copia non riesce — su Linux serve
+`xclip` — lo dice, invece di tacere lasciandoti credere di avere il testo in mano.
 
 In nessuna schermata di cb il mouse è agganciato: il testo si seleziona e si copia come in un
 terminale qualunque, senza tenere premuto shift. Il prezzo è che la rotella non scorre
@@ -300,6 +351,15 @@ che una barra su una riga non può dire — perché nella coda si toglie con `ct
 `canc`, o perché le note stanno alla cartella e non alla conversazione. Si legge e si torna
 dov'eri, senza perdere il punto in cui stavi. Nella coda e nelle note, dove `i` è una lettera
 del testo che stai scrivendo, il tasto è `f1` — che funziona comunque in tutte le schermate.
+Le barre dei tasti **non lo scrivono**: il posto l'hanno preso le impostazioni, e a dirti che
+`i` c'è comunque è la schermata delle impostazioni stessa, che è l'unica in cui si arriva da
+tutte le altre.
+
+**`f12` apre le impostazioni da qualunque schermata** — lingua, cartella di lavoro,
+scorciatoia, i due prompt automatici — e quando le chiudi torni dov'eri: la conversazione non
+si muove e Claude non riparte. Anche `f12` vale ovunque, campi di testo compresi, perché è un
+tasto funzione e non contende una lettera. Solo la lingua fa eccezione a metà: cambiata da
+dentro una sessione vale dalla volta dopo, perché cb non si rilancia mentre stai lavorando.
 
 I comandi da fuori (`cb tree`, `cb pick`, `cb open`) usano invece l'elenco verticale
 numerato, perché `cb open <sessione> 3` ha bisogno di un numero a cui riferirsi:
@@ -399,46 +459,24 @@ token sono finiti, non quando stanno per finire — decidere al posto tuo che l'
 vale la pena sarebbe sbagliato, e magari quel turno era corto.
 
 **La sospensione non finisce da sola quando la finestra riparte.** La finestra nuova è tua, e
-la coda non se la prende. A riattivarla sono due cose, e quale delle due dipende
-dall'impostazione qui sotto:
+la coda non se la prende: riparte al **tuo primo invio** dopo che la finestra è tornata. Un
+invio prima del reset non riattiva niente — i token sono ancora finiti, e la coda tornerebbe a
+sospendersi al controllo dopo.
 
-- **col prompt del reset acceso** — la coda riparte *insieme a lui*. Quel prompt è già il
-  segnale che una finestra nuova è cominciata, quindi aspettare anche te vorrebbe dire tenere
-  ferma la coda per niente.
-- **con quello spento** — la coda riparte al **tuo primo invio** dopo che la finestra è
-  tornata. Un invio prima del reset non riattiva niente: i token sono ancora finiti, e la coda
-  tornerebbe a sospendersi al controllo dopo.
+Ci sono altri due modi in cui la coda riparte: **cambiando account o team**, e a **ogni
+processo nuovo** (chiudi e riapri, o cambi ramo). Sono i due modi in cui i token tornano
+senza aspettare, e il primo è proprio il motivo per cui si cambia account — i token del
+primo sono finiti. Prima la coda restava bloccata dietro a un limite che riguardava
+l'account di prima.
 
-#### Il prompt automatico al reset (spento di suo)
+Sul cambio account c'è un dettaglio non ovvio: il file dei limiti lo scrive la statusline, che
+gira dentro Claude, e dopo il cambio resta quello del vecchio account finché lei non gira di
+nuovo. cb non se ne fida: un limite scritto **prima** del cambio vale come non saputo, cioè
+come quando la statusline non è agganciata affatto, e la coda va avanti. I limiti del nuovo
+account, appena arrivano, contano come sempre — e se sono esauriti davvero, la coda si
+sospende di nuovo.
 
-All'ora in cui la finestra riparte, cb può scrivere da sé un prompt nella barra di Claude:
-
-```
-[automatic] The usage window just reset. If your previous reply was cut off, continue it
-from where it stopped. If it was complete, reply with exactly: OK
-```
-
-Ogni sessione aperta con cb in quel momento manda il suo: sono conversazioni diverse, e ognuna
-si porta dietro il proprio lavoro interrotto.
-
-È **spento se non lo accendi**, e di proposito: manda un prompt da solo, e quel prompt costa
-token. Una cosa che spende per conto tuo la si chiede, non la si eredita da un aggiornamento.
-Si accende con `promptAlReset: true` in `~/.claude/cb/impostazioni.json`, o con
-`CB_PROMPT_RESET=1` per una volta sola.
-
-Tre cose sul testo, visto che parte **ogni volta** — anche quando non c'era niente da riprendere,
-che è il caso da rendere economico:
-
-- **due casi, non tre.** «Se è arrivato mentre rispondevi, ignoralo» non serve: un prompt
-  scritto mentre Claude lavora viene accodato dal CLI, quindi quando lo legge la risposta è
-  finita — ricade nel secondo caso da solo.
-- **«rispondi OK» e non «non fare niente».** Un modello non può non rispondere: chiedergli di
-  stare zitto produce comunque un turno, ma di lunghezza imprevedibile («Capito, resto in
-  attesa…»). Una risposta fissata è un token.
-- **in inglese**, anche a interfaccia italiana: è la lingua in cui il modello è meno ambiguo, e
-  qui l'ambiguità si paga in token.
-
-#### Cosa serve a tutt'e due
+#### Cosa serve alla sospensione
 
 **Una riga nella tua statusline**, perché è l'unico posto in cui Claude Code pubblica questo
 dato: il JSON che passa al comando della statusline porta `rate_limits.five_hour`, con
@@ -457,7 +495,7 @@ $dest = Join-Path $cbDir 'limiti.json'; $tmp = "$dest.tmp"
 Move-Item $tmp $dest -Force        # atomica: cb può leggere a metà scrittura
 ```
 
-Senza quel file non succede né una cosa né l'altra, e la coda si comporta esattamente come
+Senza quel file la sospensione non succede, e la coda si comporta esattamente come
 prima — un errore di lettura che ti fermasse la coda sarebbe peggio del problema che risolve.
 
 Un limite, detto chiaro: se il CLI non arriva mai a segnare 100 esatto, la sospensione non
@@ -478,14 +516,11 @@ serve proprio quando la conversazione in cui l'hai scritta è finita.
   2 note
 
   ────────────────────────────────────────────────────────────────────────────
-    Porte
     la 4310 e la 4311 sono prese da omniroute
   ────────────────────────────────────────────────────────────────────────────
     ricordati di pubblicare prima di toccare i profili
   ────────────────────────────────────────────────────────────────────────────
   ╭──────────────────────────────────────────────────────────────────────────╮
-  │ Nota nuova                                                               │
-  │                                                                          │
   │ sto scrivendo qui█                                                       │
   ╰──────────────────────────────────────────────────────────────────────────╯
 
@@ -493,34 +528,114 @@ serve proprio quando la conversazione in cui l'hai scritta è finita.
   invio salva  shift+invio a capo  ctrl+invio manda  ctrl+f cerca  ↑↓ note  esc  canc
 ```
 
-Ogni nota ha un corpo e un **titolo facoltativo**: il corpo è la nota, il titolo è come la
-chiami. La schermata si apre già sulla nota nuova, col cursore nel titolo — se non ti serve,
-invio e passi al corpo.
+Una nota è **un testo e basta**, su quante righe vuoi. Aveva anche un titolo, e non serviva:
+le note sono di una riga quasi sempre, e dargliene uno voleva dire scrivere due volte la stessa
+cosa. Le note vecchie che il titolo ce lo avevano lo tengono come prima riga: niente si perde.
 
 I tre invii fanno tre cose, e sono tutte azioni frequenti:
 
 - **invio** salva la nota e apre subito la prossima, così ne scrivi una dietro l'altra senza
-  toccare altro. Dal titolo invece porta al corpo.
-- **shift+invio** va a capo dentro il corpo: una nota è un testo, non una riga.
-- **ctrl+invio** porta la nota nella barra di input di Claude come `titolo: corpo`, **senza
-  inviarla**: torni alla conversazione e il testo è lì, pronto da correggere, completare o
-  mandare con un invio. La nota se ne va dall'elenco — l'hai usata, e ritrovarsela domani
-  vorrebbe dire non sapere più se è ancora da fare. Il testo non si perde: è nella barra, e
-  mandandolo diventa un nodo dell'albero.
+  toccare altro.
+- **shift+invio** va a capo: una nota è un testo, non una riga.
+- **ctrl+invio** porta la nota nella barra di input di Claude, **senza inviarla**: torni alla
+  conversazione e il testo è lì, pronto da correggere, completare o mandare con un invio. La
+  nota se ne va dall'elenco — l'hai usata, e ritrovarsela domani vorrebbe dire non sapere più
+  se è ancora da fare. Il testo non si perde: è nella barra, e mandandolo diventa un nodo
+  dell'albero.
 
-`↑` `↓` si spostano fra le note, e quella su cui sei è modificabile subito, **col cursore
-sempre nel titolo**: è l'unico dei due campi da cui si raggiunge l'altro, perché dal titolo si
-scende al corpo con un invio ma dal corpo non si risale. Quello che stavi scrivendo viene
-salvato da solo quando ti muovi. **Per cancellare una nota si svuota** — niente titolo, niente
-corpo — così non c'è un tasto in più da imparare.
+`↑` `↓` si spostano fra le note, e quella su cui sei è modificabile subito, col cursore in
+fondo al testo: la riapri per continuarla, non per riscriverla. `←` `→` muovono il cursore
+dentro. Quello che stavi scrivendo viene salvato da solo quando ti muovi. **Per cancellare una
+nota si svuota**, così non c'è un tasto in più da imparare.
 
-**`ctrl+f` cerca**, su titolo e corpo insieme: non sempre ti ricordi in quale dei due stava la
-parola. `↑` `↓` passano fra le trovate, invio smette di cercare lasciando selezionata quella su
-cui sei — pronta da modificare — e ctrl+invio la porta nella barra senza nemmeno uscire dalla
-ricerca.
+**`ctrl+f` cerca** fra le note. `↑` `↓` passano fra le trovate, invio smette di cercare
+lasciando selezionata quella su cui sei — pronta da modificare — e ctrl+invio la porta nella
+barra senza nemmeno uscire dalla ricerca.
 
 Le note stanno in `~/.claude/cb/note/<cartella>.json`, con lo stesso nome che Claude dà alle
 cartelle dei transcript.
+
+### La squadra: più istanze di Claude sulla stessa cartella
+
+Due finestre di Claude Code aperte sullo stesso progetto non sanno l'una dell'altra: lavorano
+sulla stessa copia di lavoro e si sovrascrivono i file senza accorgersene. Accesa la **squadra**
+(`cb --impostazioni`, di suo spenta), cb le fa lavorare insieme.
+
+**Le prese sui file.** Quando un'istanza sta per scrivere un file, quel file diventa suo **fino
+alla fine del turno**. Un'altra che provi a scriverlo nello stesso momento viene fermata con un
+motivo che dice chi ce l'ha e da quanto:
+
+```
+src/wrapper.js lo sta scrivendo l'istanza A (40s fa). Il suo turno non è finito.
+Lavora su un altro file e torna a questo dopo.
+```
+
+La presa dura il turno e non la sessione: bloccare un file anche nelle ore in cui quell'istanza
+sta ferma ad aspettarti vorrebbe dire bloccarlo quasi sempre. Finito il turno, il file torna di
+tutti — non c'è niente da rilasciare a mano.
+
+**Il tasto `l`** apre la schermata della squadra: chi c'è, cosa tiene adesso, e — fra un turno
+e l'altro, quando non tiene niente — su quali file stava lavorando. Si legge, e c'è un tasto solo
+che agisce: `x` libera il file scelto, per quando un rifiuto è sbagliato. Da fuori: `cb lavori`
+e `cb lavori --libera <file>`.
+
+**Anche da soli si riceve la regola.** Un'istanza che entra per prima sa comunque che la copia
+di lavoro è condivisa e che un file in scrittura resta riservato: è quello che spiega un rifiuto
+**prima** che arrivi, invece che dopo. Il testo è corto e si paga una volta per sessione.
+
+**Come si accende.** Si accende l'interruttore `squadra sulla cartella` in `cb --impostazioni`
+(f12), e basta: non c'è nessun JSON da modificare a mano e nessun secondo passo.
+
+**L'interruttore è la verità, non un permesso.** cb rimette gli hook d'accordo con lui **a ogni
+avvio**: se l'impostazione è accesa e gli hook non ci sono, li installa; se è spenta e ci sono,
+li toglie. Serve perché un interruttore acceso una volta non garantisce niente per sempre —
+acceso a mano nel file, o acceso da una versione di cb in cui l'installatore non esisteva
+ancora, lasciava l'impostazione accesa e gli hook assenti. Cioè una funzione che sembra accesa e
+non fa niente, che si scopre solo da due istanze che si sovrascrivono.
+
+Costa una lettura di `settings.json` per avvio, e scrive solo quando serve davvero.
+
+Dalla riga di comando, per chi preferisce o per guardare:
+
+```
+cb squadra               dice com'è: interruttore, hook, e se puntano al posto giusto
+cb squadra --accendi     accende e installa
+cb squadra --spegni      spegne e toglie
+```
+
+Gli hook stanno in `~/.claude/settings.json`, ed è così che la squadra vale anche per le istanze
+lanciate con `claude` liscio. Tre cose che cb non tradisce quando li scrive:
+
+- **non tocca niente che non sia suo** — le sue voci si riconoscono perché nominano
+  `cb-hook.mjs`, tutto il resto si rilegge e si riscrive com'era;
+- **un file che non riesce a leggere non lo riscrive** — un JSON rotto ferma l'installazione e
+  te lo dice, invece di cancellare la tua configurazione per installare una comodità;
+- **copia prima di scrivere**, accanto all'originale, e ti dice dove.
+
+Accendere due volte non duplica niente, e dopo un aggiornamento di cb **corregge** il percorso
+invece di aggiungergliene un altro accanto: un hook che nomina un file scomparso non parte, non
+si lamenta, e la squadra sembrerebbe rotta senza motivo apparente. `cb squadra` lo dice.
+
+L'hook esce sempre 0, qualunque cosa succeda: è l'unico che può **negare** una scrittura, e una
+sua eccezione bloccherebbe ogni `Edit` di ogni sessione della macchina. Il caso peggiore
+ammesso è «la squadra non fa niente».
+
+⚠️ **Prezzi dichiarati.**
+
+- **Un avvio di Node per ogni chiamata degli strumenti nel matcher.** Misurato su questa
+  macchina, mediana su quindici esecuzioni: `node -e ""` ~110 ms a macchina libera, e l'hook
+  ~95 ms in più — quindi **~200 ms per chiamata**. Di quei 95 ms nulla è logica: un evento che
+  esce prima di ogni import costa esattamente come `node` nudo, e il resto è il caricamento dei
+  moduli. L'avvio di Node non si comprime, e sotto carico tutto sale insieme (~350 ms + ~95).
+  Per questo `Read`, `Grep` e `Glob` restano fuori dal matcher: sono i più frequenti e i più
+  veloci, dove il rincaro peserebbe di più.
+- **Passano dalle prese solo `Edit` e `Write`.** Un comando di shell che scrive un file —
+  `sed -i`, una redirezione, uno script di build — non viene fermato. Coprire Bash vorrebbe
+  dire indovinare quali file tocca un comando, e indovinare male vuol dire negare scritture
+  legittime.
+- `CB_SQUADRA=0` la spegne al volo, senza toccare `settings.json`.
+
+Il registro sta in `~/.claude/cb/lavori/<cartella>/`.
 
 ## Come funziona
 

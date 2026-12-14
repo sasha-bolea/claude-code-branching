@@ -14,6 +14,7 @@ import {
   raggruppaPerFamiglia,
   selezionaConversazione,
 } from './conversazioni.js';
+import { interpreta } from './titoli.js';
 
 const cartella = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-conversazioni-'));
 
@@ -101,7 +102,31 @@ const scheda = (percorso, sessionId, radice, extra = {}) => ({
     figlia,
     'la sessione piu\' recente e\' la prima: e\' da li\' che si riprende',
   );
-  assert.equal(famiglie[1].titolo, 'tutt altra conversazione', 'senza titolo vale il primo prompt');
+  assert.equal(
+    famiglie[1].titolo,
+    'tutt altra conversazione',
+    'senza titolo ne ultimo prompt si ripiega sul primo',
+  );
+}
+
+// Senza il titolo del CLI l'etichetta e' **l'ultimo prompt** della sessione piu'
+// recente: dice a cosa stavi lavorando, che e' quello che si cerca riaprendo una
+// conversazione. Il primo racconta com'e' cominciata, e su una conversazione
+// lunga non c'entra piu' niente col punto in cui l'hai lasciata.
+{
+  const famiglie = raggruppaPerFamiglia([
+    scheda(figlia, 'sess-figlia', 'a', {
+      ultimoTimestamp: '2026-07-29T12:00:00.000Z',
+      primoPrompt: 'come e cominciata',
+      ultimoPrompt: 'dove sono arrivato',
+    }),
+    scheda(madre, 'sess-madre', 'a', {
+      primoPrompt: 'come e cominciata',
+      ultimoPrompt: 'un ramo lasciato indietro',
+    }),
+  ]);
+
+  assert.equal(famiglie[0].titolo, 'dove sono arrivato', 'e quello della sessione piu recente');
 }
 
 {
@@ -180,7 +205,9 @@ const famiglie = raggruppaPerFamiglia([
   assert.match(testo, /rami: 2/, 'in cima si vede l\'albero unito, con i suoi due rami');
   assert.match(testo, /▸.*Struttura del progetto/, 'la conversazione selezionata e\' marcata');
   assert.match(testo, /tutt altra conversazione/, 'le altre restano nell\'elenco');
-  assert.match(righe[righe.length - 1], /invio entra nell'albero/, 'legenda dell\'elenco in fondo');
+  // Quale variante entri dipende dalla larghezza — a 90 colonne ci sta una delle
+  // corte — ma dev'essere una legenda dell'elenco, non quella dell'albero.
+  assert.match(righe[righe.length - 1], /invio (entra nell'albero|albero)/, 'legenda dell\'elenco in fondo');
   assert.equal(righe[righe.length - 2], '', 'con una riga di stacco sopra');
 }
 
@@ -305,13 +332,34 @@ function terminaleFinto() {
 }
 
 // Attende che il caricamento della conversazione selezionata sia finito: e'
-// asincrono, e i tasti mandati prima arriverebbero su uno stato non pronto.
-const respiro = () => new Promise((r) => setTimeout(r, 30));
+// asincrono, e i tasti mandati prima arriverebbero su uno stato non pronto —
+// l'albero non c'e' ancora, l'invio non ci entra, e i tasti dopo cadono su una
+// schermata diversa da quella che la prova crede. Il selettore resta aperto ad
+// aspettare un tasto gia' premuto, e la prova si pianta.
+//
+// Si aspetta **il disegno**, non un tempo: i 30 ms fissi di prima bastavano sulla
+// macchina di chi scrive e non su una fredda o carica, e la prova falliva a giri
+// alterni (misurato: 3 volte su 5 con una home appena creata). Il segnale e'
+// l'albero della conversazione scelta, che il caricamento disegna appena finisce.
+const respiro = async (uscita) => {
+  // Senza conversazioni non c'e' nessun albero da aspettare: basta cedere il
+  // controllo, che e' quello che faceva l'attesa fissa.
+  if (!uscita) return new Promise((r) => setTimeout(r, 30));
+  // Si guarda solo quello che viene scritto **da adesso**: `scritto` accumula
+  // tutta la sessione, e cercandoci dentro l'attesa dopo la seconda freccia
+  // troverebbe il disegno della conversazione di prima e non aspetterebbe nulla.
+  const da = uscita.scritto.length;
+  for (let tentativo = 0; tentativo < 400; tentativo += 1) {
+    if (/rami: \d/.test(uscita.scritto.slice(da))) return undefined;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error('il caricamento della conversazione non e mai arrivato a schermo');
+};
 
 {
   const { ingresso, uscita } = terminaleFinto();
   const attesa = selezionaConversazione({ cartella, famiglie, ingresso, uscita });
-  await respiro();
+  await respiro(uscita);
 
   ingresso.emit('data', Buffer.from('\r')); // entra nell'albero
   ingresso.emit('data', Buffer.from('\r')); // apre il menu del ripristino
@@ -327,7 +375,7 @@ const respiro = () => new Promise((r) => setTimeout(r, 30));
 {
   const { ingresso, uscita } = terminaleFinto();
   const attesa = selezionaConversazione({ cartella, famiglie, ingresso, uscita });
-  await respiro();
+  await respiro(uscita);
 
   ingresso.emit('data', Buffer.from('\r')); // entra nell'albero
   ingresso.emit('data', Buffer.from('\x1b')); // esce dall'albero: torna all'elenco
@@ -338,10 +386,10 @@ const respiro = () => new Promise((r) => setTimeout(r, 30));
 {
   const { ingresso, uscita } = terminaleFinto();
   const attesa = selezionaConversazione({ cartella, famiglie, ingresso, uscita });
-  await respiro();
+  await respiro(uscita);
 
   ingresso.emit('data', Buffer.from('\x1b[B')); // seconda conversazione
-  await respiro();
+  await respiro(uscita);
   ingresso.emit('data', Buffer.from('\r'));
   ingresso.emit('data', Buffer.from('\r'));
   ingresso.emit('data', Buffer.from('\r'));
@@ -353,7 +401,7 @@ const respiro = () => new Promise((r) => setTimeout(r, 30));
   // Il menu di cosa riportare indietro: le cifre scelgono una voce direttamente.
   const { ingresso, uscita } = terminaleFinto();
   const attesa = selezionaConversazione({ cartella, famiglie, ingresso, uscita });
-  await respiro();
+  await respiro(uscita);
 
   ingresso.emit('data', Buffer.from('\r')); // entra nell'albero
   ingresso.emit('data', Buffer.from('\r')); // apre il menu
@@ -372,7 +420,7 @@ const respiro = () => new Promise((r) => setTimeout(r, 30));
   // non c'e' la casella che la salva.
   const { ingresso, uscita } = terminaleFinto();
   const attesa = selezionaConversazione({ cartella, famiglie, ingresso, uscita });
-  await respiro();
+  await respiro(uscita);
 
   ingresso.emit('data', Buffer.from('\r')); // entra nell'albero
   ingresso.emit('data', Buffer.from('\r')); // apre il menu
@@ -410,7 +458,7 @@ const respiro = () => new Promise((r) => setTimeout(r, 30));
   // Esc nel menu torna all'albero, non chiude il selettore.
   const { ingresso, uscita } = terminaleFinto();
   const attesa = selezionaConversazione({ cartella, famiglie, ingresso, uscita });
-  await respiro();
+  await respiro(uscita);
 
   ingresso.emit('data', Buffer.from('\r')); // albero
   ingresso.emit('data', Buffer.from('\r')); // menu
@@ -423,9 +471,54 @@ const respiro = () => new Promise((r) => setTimeout(r, 30));
 {
   const { ingresso, uscita } = terminaleFinto();
   const attesa = selezionaConversazione({ cartella, famiglie: [], ingresso, uscita });
-  await respiro();
+  await respiro(); // senza conversazioni non c'e' nessun albero da aspettare
   ingresso.emit('data', Buffer.from('\r'));
   assert.deepEqual(await attesa, { nuova: true }, 'senza conversazioni si parte da zero');
+}
+
+{
+  // Il titolo generato dall'AI sta **in mezzo** alla catena: dopo quello scritto
+  // dal CLI, prima del ripiego sui prompt. E `daTitolare` dice quali chiedere:
+  // sbagliandolo si ripagherebbe ogni volta un titolo che c'e' gia'.
+  const archivio = path.join(cartella, 'titoli.json');
+  const prima = process.env.CB_TITOLI;
+  process.env.CB_TITOLI = archivio;
+  fs.writeFileSync(archivio, JSON.stringify({ r1: 'Titolo generato' }), 'utf8');
+
+  const scheda = (radice, titolo) => ({
+    radice,
+    titolo,
+    sessionId: radice,
+    primoPrompt: 'primo prompt',
+    ultimoPrompt: 'ultimo prompt',
+    ultimoTimestamp: '2026-07-29T10:00:00.000Z',
+  });
+
+  const [conGenerato] = raggruppaPerFamiglia([scheda('r1', null)]);
+  assert.equal(conGenerato.titolo, 'Titolo generato', 'il titolo generato batte i prompt');
+  assert.equal(conGenerato.daTitolare, false, 'gia titolata: non si richiede');
+
+  const [senza] = raggruppaPerFamiglia([scheda('r2', null)]);
+  assert.equal(senza.titolo, 'ultimo prompt', 'senza titolo resta il ripiego di prima');
+  assert.equal(senza.daTitolare, true, 'e questa e da chiedere');
+
+  const [dalCli] = raggruppaPerFamiglia([scheda('r1', 'Titolo del CLI')]);
+  assert.equal(dalCli.titolo, 'Titolo del CLI', 'il titolo del CLI vince su quello generato');
+  assert.equal(dalCli.daTitolare, false, 'e non si richiede');
+
+  // La risposta si attribuisce **per numero**, non per posizione: il modello puo'
+  // saltare una riga o infilarci una frase sua, e contando le righe tutti i
+  // titoli scivolerebbero di uno — cioe' finirebbero sulla conversazione sbagliata.
+  const scelte = [{ radice: 'r2' }, { radice: 'r3' }];
+  const risposta = ['1: «Primo titolo»', 'ecco i titoli:', '2. Secondo titolo', '9. fuori elenco'];
+  assert.deepEqual(
+    interpreta(risposta.join('\n'), scelte),
+    { r2: 'Primo titolo', r3: 'Secondo titolo' },
+    'righe senza numero e numeri fuori elenco si buttano',
+  );
+
+  if (prima === undefined) delete process.env.CB_TITOLI;
+  else process.env.CB_TITOLI = prima;
 }
 
 fs.rmSync(cartella, { recursive: true, force: true });

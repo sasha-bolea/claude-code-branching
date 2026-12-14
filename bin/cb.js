@@ -170,7 +170,108 @@ async function prune(resto) {
   if (!esegui) console.log(T.pulizia.comeProcedere);
 }
 
+// Il comando `cb squadra`: com'e' installata la squadra, e l'interruttore.
+//
+// Senza argomenti **dice la verita' e basta**, ed e' il posto dove si va a
+// guardare quando le istanze non si vedono: e' successo davvero, e la risposta era che
+// gli hook non c'erano — l'impostazione accesa da sola non fa niente, perche' gli
+// hook sono il motore.
+//
+// `--accendi` e `--spegni` fanno tutto: impostazione **e** hook, che e' l'unico
+// modo perche' non possano piu' andare fuori sincrono.
+// resto: argomenti dopo "squadra"
+async function squadra(resto) {
+  const { allinea, statoGanci, percorsoHook, percorsoSettings } = await import(
+    '../src/installa.js'
+  );
+  const { aggiornaImpostazioni, impostazioneAccesa } = await import('../src/impostazioni.js');
+
+  const accendi = resto.includes('--accendi');
+  const spegni = resto.includes('--spegni');
+
+  if (accendi || spegni) {
+    aggiornaImpostazioni({ squadra: accendi });
+    const esito = allinea(accendi);
+    if (!esito.fatto) {
+      console.log(
+        esito.motivo === 'rotto'
+          ? T.comandi.settingsRotto(percorsoSettings())
+          : T.comandi.settingsNonScritto(percorsoSettings()),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (esito.copia) console.log(T.comandi.copiaFatta(esito.copia));
+    console.log(accendi ? T.comandi.squadraAccesa : T.comandi.squadraSpenta);
+    return;
+  }
+
+  // Il quadro: l'interruttore, gli hook, e il percorso — che e' la cosa che si
+  // rompe da sola aggiornando cb, e che nessuno andrebbe a controllare.
+  const stato = statoGanci();
+  console.log(`${T.comandi.squadraInterruttore}: ${impostazioneAccesa('squadra') ? T.configura.acceso : T.configura.spento}`);
+  console.log(
+    `${T.comandi.squadraGanci}: ${
+      stato.completi ? T.comandi.ganciCompleti : T.comandi.ganciMancanti(stato.installati.length)
+    }`,
+  );
+  if (stato.rotto) console.log(T.comandi.settingsRotto(percorsoSettings()));
+  else if (stato.installati.length > 0 && !stato.percorsoGiusto) {
+    console.log(T.comandi.ganciAltrove(percorsoHook()));
+  }
+  if (!impostazioneAccesa('squadra') || !stato.completi) console.log(T.comandi.squadraComeAccendere);
+}
+
+// Il comando `cb lavori`: chi ha in mano quali file in questa cartella.
+//
+// `--libera <file>` e' **la via d'uscita**, e non e' un lusso: una presa rimasta
+// appesa in un modo che la scadenza non copre, senza un modo di togliersela in
+// dieci secondi, diventa «disinstallo l'hook». Il primo blocco spurio si porta
+// via la fiducia in tutta la funzione.
+// resto: argomenti dopo "lavori"
+async function lavori(resto) {
+  const { stato, libera } = await import('../src/lavori.js');
+  const cartella = process.cwd();
+
+  const indiceLibera = resto.indexOf('--libera');
+  if (indiceLibera >= 0) {
+    const file = resto[indiceLibera + 1];
+    if (!file) {
+      console.log(T.comandi.liberaSenzaFile);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(libera(cartella, file) ? T.comandi.liberato(file) : T.comandi.nonEraPreso(file));
+    return;
+  }
+
+  const { istanze } = stato(cartella);
+  if (istanze.length === 0) {
+    console.log(T.comandi.nessunaIstanza);
+    return;
+  }
+  for (const istanza of istanze) {
+    const file = istanza.file.length > 0 ? istanza.file.join(', ') : T.comandi.nienteInMano;
+    console.log(`  ${istanza.nome}  ${istanza.sessione.slice(0, 8)}  ${file}`);
+  }
+}
+
 async function main() {
+  // **Se la squadra e' accesa nelle impostazioni, i suoi hook devono esserci.**
+  //
+  // Si riallinea a ogni avvio di cb perche' l'interruttore non basta a garantirlo
+  // una volta per sempre: prima l'installazione scattava solo al salvataggio della
+  // schermata, quindi chi aveva acceso la squadra **prima** che l'installatore
+  // esistesse — o a mano nel file — restava con l'impostazione accesa e gli hook
+  // assenti. Una funzione che sembra accesa e non fa niente, senza un errore e
+  // senza un segno: la si scopre da due istanze che non si vedono. E' successo davvero.
+  //
+  // Copre anche l'aggiornamento di cb, che lascia hook con il percorso vecchio.
+  //
+  // Una lettura di `settings.json`, e scrive solo se serve. Non lancia mai, e non
+  // dice niente: se qualcosa non va lo racconta `cb squadra`.
+  (await import('../src/installa.js')).allineaAllAvvio();
+
   // Tutto quello che segue "--" e' destinato a Claude, non a cb. Serve per
   // inoltrare argomenti che collidono con i comandi di cb (o che sono prompt).
   const tutti = process.argv.slice(2);
@@ -343,6 +444,11 @@ async function main() {
         cwd: cartella,
         argomentiExtra: perClaude,
         scorciatoia: scorciatoia || predefinita,
+        // Con `--tasto` la scorciatoia resta quella per tutta la sessione: e' una
+        // scelta fatta per questo avvio, e il flag vince sul file di proposito.
+        // Senza, viene dalle impostazioni e le segue anche mentre la sessione
+        // gira (vedi `rileggiScorciatoia`).
+        scorciatoiaDaFlag: posizioneTasto >= 0,
         ripristinaCodice: !argomenti.includes('--senza-file'),
         diagnostica,
         profilo,
@@ -360,6 +466,18 @@ async function main() {
   // "nessuna sessione" non e' una risposta sensata a un prune.
   if (comando === 'prune') {
     await prune(resto);
+    return;
+  }
+
+  // `cb lavori` — chi ha in mano cosa, e la via d'uscita per liberare un file.
+  if (comando === 'lavori') {
+    await lavori(resto);
+    return;
+  }
+
+  // `cb squadra` — com'e' installata la squadra, e come si accende o si spegne.
+  if (comando === 'squadra') {
+    await squadra(resto);
     return;
   }
 

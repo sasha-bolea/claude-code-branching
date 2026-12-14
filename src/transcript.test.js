@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { leggiTranscript, biforcazioni, foglie, catenaFinoA, unisciAlberi } from './transcript.js';
 import { attivaRamoDi, nelRamoAttivo } from './attiva.js';
-import { alberoPrompt } from './albero.js';
+import { alberoPrompt, testoLeggibile } from './albero.js';
 import { T } from './lingua.js';
 
 // Scrive un .jsonl temporaneo da un array di record.
@@ -351,6 +351,54 @@ async function testIlRumoreDiProtocolloNonEntraNellAlbero() {
   fs.unlinkSync(file);
 }
 
+// Un comando slash CON argomenti e' un prompt vero, non rumore: il testo che
+// l'utente ha digitato sta dentro <command-args>.
+//
+// Prima si scartavano tutti i comandi allo stesso modo, e un
+// `/goal crea dei modelli 3d…` spariva dall'albero: l'istruzione che aveva
+// guidato tutta la sessione non compariva da nessuna parte, e le righe cambiate
+// del suo turno finivano sommate al prompt precedente — che magari era una
+// domanda a cui si era risposto senza toccare un file.
+async function testUnComandoConArgomentiEUnPromptVero() {
+  const file = scriviTemporaneo([
+    msg('a', null, 'user', 'a che punto siamo'),
+    msg(
+      'g',
+      'a',
+      'user',
+      '<command-name>/goal</command-name>\n<command-message>goal</command-message>\n' +
+        '<command-args>crea dei modelli 3d realistici</command-args>',
+    ),
+    {
+      ...msg('t1', 'g', 'user', '[risultato tool]'),
+      toolUseResult: { structuredPatch: [{ lines: ['+una riga aggiunta'] }] },
+    },
+    msg('o', 't1', 'user', '<local-command-stdout>Goal set: crea…</local-command-stdout>'),
+    msg('c', 'o', 'user', '<command-name>/clear</command-name>'),
+    msg('b', 'c', 'user', 'continua'),
+  ]);
+
+  const albero = await leggiTranscript(file);
+  const { radici, perUuid } = alberoPrompt(albero);
+
+  assert.deepEqual(
+    [...perUuid.keys()],
+    ['a', 'g', 'b'],
+    'il comando con argomenti resta, /clear e l output locale no',
+  );
+  assert.equal(
+    testoLeggibile(perUuid.get('g').testo),
+    '/goal crea dei modelli 3d realistici',
+    'e si legge col testo digitato, non come blocco XML',
+  );
+  // Le righe cambiate appartengono al turno del /goal, non a quello prima.
+  assert.equal(perUuid.get('g').aggiunte, 1, 'il turno del comando conta il suo lavoro');
+  assert.equal(perUuid.get('a').aggiunte, 0, 'e non lo regala al prompt precedente');
+  assert.deepEqual(radici[0].figli.map((f) => f.uuid), ['g'], 'la catena resta intera');
+
+  fs.unlinkSync(file);
+}
+
 // L'interruzione non e' un punto da cui ripartire — si tornerebbe a un turno mai
 // finito — ma dice che la risposta del prompt che l'ha subita e' monca: va
 // segnata su quel prompt invece di occupare un nodo suo.
@@ -423,6 +471,7 @@ const prove = [
   testConResumeSiApreSulRamoPiuRecente,
   testCompattazioneNonSpezzaLaConversazione,
   testIlRumoreDiProtocolloNonEntraNellAlbero,
+  testUnComandoConArgomentiEUnPromptVero,
   testUnInterruzioneMarchiaIlPromptCheLHaSubita,
   testAlberoConBiforcazione,
   testRigheCambiateDaiRisultatiTool,

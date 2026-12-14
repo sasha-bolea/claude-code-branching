@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Wrapper } from './wrapper.js';
 import { leggiTranscript } from './transcript.js';
 import { CARTELLA_PROGETTI, slugProgetto } from './percorsi.js';
+import { leggiCoda } from './coda.js';
 
 // Il menu del ripristino legge e scrive un'impostazione (dove finisce il prompt
 // scelto): va dirottata su un file temporaneo, o le prove dipenderebbero da come
@@ -164,11 +165,11 @@ async function testOverlaySenzaTranscript() {
 // continuava a mostrare la conversazione precedente il clear — e invio ci
 // forkava sopra, ripristinando i file all'istante di un'altra conversazione.
 // Senza transcript non c'e' albero, ma la schermata non deve essere un vicolo
-// cieco: da li' si arriva al navigatore delle cartelle, dove "r" alterna la
-// ripresa e l'avvio di una conversazione nuova. E' il caso di chi preme la
-// scorciatoia prima ancora di aver scritto un prompt.
+// cieco: da li' si arriva al navigatore delle cartelle, dove lo stesso "r"
+// alterna la ripresa e l'avvio di una conversazione nuova. E' il caso di chi
+// preme la scorciatoia prima ancora di aver scritto un prompt.
 async function testSenzaTranscriptSiArrivaAiSelettori() {
-  for (const tasto of ['c']) {
+  for (const tasto of ['r']) {
     pulisciCartella();
     const { wrapper, schermo } = wrapperFinto('00000000-0000-4000-8000-00000000dea0', CARTELLA);
     let aperture = 0;
@@ -183,7 +184,7 @@ async function testSenzaTranscriptSiArrivaAiSelettori() {
       await new Promise((r) => setTimeout(r, 5));
     }
     assert.match(schermo(), /non ha ancora un transcript/, 'spiega perche non c e l albero');
-    assert.match(schermo(), /c apre|c {2}cartella/, 'e annuncia il tasto per ripartire da altrove');
+    assert.match(schermo(), /r apre|r {2}scegli cartella/, 'e annuncia il tasto per ripartire da altrove');
 
     await premiTasti(tasto);
     await attesa;
@@ -288,7 +289,7 @@ async function testEscNeiSelettoriTornaAllAlbero() {
   await attendiPrompt(schermo);
 
   const da = schermo().length;
-  await premiTasti('c');
+  await premiTasti('r');
   // Ci si aspetta che l'albero sia stato ridisegnato dopo il ritorno.
   for (let i = 0; i < 200 && !schermo().slice(da).includes('il prompt di partenza'); i += 1) {
     await new Promise((r) => setTimeout(r, 5));
@@ -1364,6 +1365,18 @@ async function testSenzaProfiliIlTastoSpiegaComeSiScrivono() {
   fs.rmSync(percorso, { force: true });
 }
 
+// I tasti arrivano dallo stdin come byte UTF-8: inoltrati come stringa
+// 'binary' ogni byte diventava un carattere a se', e node-pty lo ricodificava
+// in UTF-8 una seconda volta — «è» arrivava a Claude come «Ã¨».
+async function testGliAccentiArrivanoIntatti() {
+  const wrapper = new Wrapper({ cwd: CARTELLA });
+  const scritti = [];
+  wrapper.processo = { write: (testo) => scritti.push(testo) };
+
+  wrapper.inoltra(Buffer.from('perché è così', 'utf8'));
+  assert.deepEqual(scritti, ['perché è così'], 'gli accenti arrivano come sono stati battuti');
+}
+
 async function testIlPromptArrivaNellaBarraSenzaInvio() {
   // Il testo va scritto quando l'output di Claude si ferma, non subito: prima
   // che la prima schermata sia disegnata i byte si perderebbero. E non deve mai
@@ -1386,6 +1399,7 @@ async function testIlPromptArrivaNellaBarraSenzaInvio() {
   assert.match(scritti[0], /prima riga\nseconda riga/, 'col testo del prompt');
   assert.match(scritti[0], /\x1b\[200~/, 'su piu righe va incollato, o gli a capo invierebbero');
   assert.doesNotMatch(scritti[0], /\r/, 'e senza nessun invio in coda');
+
 }
 
 // Dall'albero si esce anche verso un'altra conversazione o un'altra cartella,
@@ -1400,10 +1414,10 @@ async function testTastiPerCambiareConversazioneOCartella() {
     { type: 'last-prompt', leafUuid: 'b', sessionId },
   ]);
 
-  // "c" porta al navigatore delle cartelle, dove "r" alterna ripresa e avvio
-  // normale. Prima saltava direttamente all'elenco delle conversazioni, e da
-  // li' non c'era modo di cominciarne una nuova.
-  for (const tasto of ['c']) {
+  // "r" porta al navigatore delle cartelle, dove lo stesso tasto alterna ripresa
+  // e avvio normale. Prima saltava direttamente all'elenco delle conversazioni, e
+  // da li' non c'era modo di cominciarne una nuova.
+  for (const tasto of ['r']) {
     const { wrapper, schermo } = wrapperFinto(sessionId, CARTELLA);
     let aperture = 0;
     // Il selettore vero prende lo stdin e legge il disco: qui interessa solo
@@ -1415,7 +1429,9 @@ async function testTastiPerCambiareConversazioneOCartella() {
 
     const attesa = wrapper.mostraOverlay();
     await attendiPrompt(schermo);
-    assert.match(schermo(), /c = altra conversazione|c altra conv/, 'la barra lo annuncia');
+    // Quale variante entri dipende dalla larghezza: «r altra conv.» si abbrevia
+    // in «r conv.» prima di perdere una voce.
+    assert.match(schermo(), /r (= altra conversazione|altra conv|conv)/, 'la barra lo annuncia');
 
     await premiTasti(tasto);
     await attesa;
@@ -1432,7 +1448,7 @@ async function testTastiPerCambiareConversazioneOCartella() {
   pulisciCartella();
 }
 
-// "p" apre la coda dei prompt e ci torna dentro: a differenza di "c" e "m" non
+// "p" apre la coda dei prompt e ci torna dentro: a differenza di "r" e "m" non
 // cambia ne' conversazione ne' processo, quindi l'albero deve restare aperto
 // dietro, con la stessa vista e lo stesso cursore. Se chiudesse l'overlay,
 // guardare la coda costerebbe la posizione nell'albero.
@@ -1518,7 +1534,10 @@ async function testIlTastoIApreLeIstruzioniESiTornaAllAlbero() {
 
   const attesa = wrapper.mostraOverlay();
   await attendiPrompt(schermo);
-  assert.match(schermo(), /i istruzioni/, 'la barra annuncia il tasto');
+  // La barra non lo nomina piu' — il posto l'hanno preso le impostazioni — ma il
+  // tasto deve funzionare comunque: e' la schermata delle impostazioni a dirlo,
+  // e un tasto che risponde solo dove e' scritto sarebbe un tasto perso.
+  assert.doesNotMatch(schermo(), /i istruzioni/, 'la barra non lo annuncia');
 
   await premiTasti('i');
   assert.match(schermo(), /istruzioni: i rami/, 'la pagina spiega questa schermata');
@@ -1536,10 +1555,87 @@ async function testIlTastoIApreLeIstruzioniESiTornaAllAlbero() {
   pulisciCartella();
 }
 
+// F12 apre le impostazioni dall'albero, e si torna dov'eri: come le istruzioni,
+// non tocca ne' conversazione ne' processo. E' il tasto che vale in **ogni**
+// schermata, quindi qui si verifica l'anello che conta — che dai byte arrivi
+// fino alla schermata — mentre che ogni decodificatore lo riconosca lo dice
+// tasti.test.js.
+async function testF12ApreLeImpostazioniESiTornaAllAlbero() {
+  const sessionId = '00000000-0000-4000-8000-0000000000f1';
+  creaTranscript(sessionId, CARTELLA, [
+    msg('a', null, 'user', 'primo prompt', 1),
+    msg('b', 'a', 'assistant', 'prima risposta', 2),
+    { type: 'last-prompt', leafUuid: 'b', sessionId },
+  ]);
+
+  const { wrapper, schermo } = wrapperFinto(sessionId, CARTELLA);
+  let aperture = 0;
+  // La schermata vera si prende lo stdin: qui interessa che il tasto ci arrivi.
+  wrapper.apriImpostazioni = async () => {
+    aperture += 1;
+  };
+
+  const attesa = wrapper.mostraOverlay();
+  await attendiPrompt(schermo);
+  // Che la barra lo annunci dipende dalla larghezza, e si verifica dove la
+  // larghezza si decide (vista.test.js): qui si verifica che il tasto arrivi.
+  await premiTasti(`${esc}[24~`); // F12 in codifica ANSI
+  assert.equal(aperture, 1, 'f12 apre le impostazioni');
+
+  // L'albero e' ancora aperto dietro, e si chiude come sempre.
+  await premiTasti(ANNULLA);
+  await attesa;
+  assert.equal(wrapper.inOverlay, false, 'e da li si esce con esc');
+
+  pulisciCartella();
+}
+
+// Il cambio di team fatto con `/login` non passa da cb: il processo resta quello,
+// e cb non legge lo schermo. Se ne accorge dal file dove Claude scrive account e
+// organizzazione — e quando cambia, la coda sospesa riparte: i token erano finiti
+// sull'account di prima, ed e' il motivo per cui si cambia.
+async function testIlCambioDiTeamDaLoginRiattivaLaCoda() {
+  const config = path.join(os.tmpdir(), 'cb-prova-config-claude.json');
+  const scriviAccount = (organizzazione) =>
+    fs.writeFileSync(
+      config,
+      JSON.stringify({ oauthAccount: { accountUuid: 'stesso-account', organizationUuid: organizzazione } }),
+      'utf8',
+    );
+
+  process.env.CB_CONFIG_CLAUDE = config;
+  // Le prove non aspettano cinque secondi: l'intervallo si accorcia dall'ambiente.
+  process.env.CB_INTERVALLO_ACCOUNT = '20';
+  scriviAccount('team-uno');
+
+  const sessione = '00000000-0000-4000-8000-0000000000f3';
+  const { wrapper } = wrapperFinto(sessione, CARTELLA);
+  wrapper.sorvegliaAccount();
+  wrapper.codaSospesa = true;
+
+  // Una riscrittura che non cambia account ne' team non e' un cambio: il file lo
+  // riscrive Claude di continuo, e riattivare a ogni riscrittura vorrebbe dire non
+  // aver sospeso niente.
+  scriviAccount('team-uno');
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(wrapper.codaSospesa, true, 'lo stesso team non riattiva niente');
+
+  scriviAccount('team-numero-due'); // il /login con l'altro team
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(wrapper.codaSospesa, false, 'il cambio di team riattiva la coda');
+  assert.ok(wrapper.cambioAccountIl, 'e segna quando, cosi i limiti di prima non valgono piu');
+
+  fs.unwatchFile(config);
+  fs.rmSync(config, { force: true });
+  delete process.env.CB_CONFIG_CLAUDE;
+  delete process.env.CB_INTERVALLO_ACCOUNT;
+  pulisciCartella();
+}
+
 // La schermata che compare quando l'albero non c'e' accetta gli stessi tasti
 // dell'albero: coda e note non hanno bisogno di una conversazione gia'
 // cominciata, e prima del primo prompt e' proprio il momento in cui si scrive
-// quello che si vuole far fare dopo. Prima li' rispondeva solo "c": "p" e "n"
+// quello che si vuole far fare dopo. Prima li' rispondeva solo "r": "p" e "n"
 // erano annunciati nella barra dell'albero e morivano qui, cioe' nell'unica
 // schermata dove l'albero non c'e'.
 async function testDallAvvisoSenzaTranscriptSiApronoCodaENote() {
@@ -1648,7 +1744,7 @@ async function testCancEsceDaOgniSchermata() {
 
     const attesa = overlayVero();
     await attendiPrompt(schermo);
-    await premiTasti('c');
+    await premiTasti('r');
     await attesa;
 
     assert.equal(riaperture, 0, 'canc nei selettori non riapre l albero');
@@ -1658,11 +1754,84 @@ async function testCancEsceDaOgniSchermata() {
   pulisciCartella();
 }
 
+// **`c` copia il prompt su cui sta il cursore, e lo dice.**
+//
+// Due cose insieme, e la seconda vale quanto la prima: un tasto che non muove
+// niente a schermo e' indistinguibile da un tasto rotto, quindi la nota in fondo
+// non e' decorazione. Si copia il testo **intero**, con gli a capo: quello
+// dell'elenco e' passato da `testoLeggibile`, che li schiaccia per stare in riga.
+//
+// Il copiatore si sostituisce (`copiaNegliAppunti` e' un metodo apposta): una
+// prova che scrivesse davvero negli appunti porterebbe via quelli di chi la esegue.
+async function testCCopiaIlPromptScelto() {
+  const sessionId = '00000000-0000-4000-8000-0000000000c0';
+  creaTranscript(sessionId, CARTELLA, [
+    msg('a', null, 'user', 'primo prompt', 1),
+    msg('b', 'a', 'assistant', 'prima risposta', 2),
+    msg('c', 'b', 'user', 'secondo prompt\ncon due righe', 3),
+    { type: 'last-prompt', leafUuid: 'c', sessionId },
+  ]);
+
+  {
+    const { wrapper, schermo } = wrapperFinto(sessionId, CARTELLA);
+    let copiato = null;
+    wrapper.copiaNegliAppunti = async (testo) => {
+      copiato = testo;
+      return true;
+    };
+
+    const attesa = wrapper.mostraOverlay();
+    await attendiPrompt(schermo);
+    const da = schermo().length;
+    await premiTasti('c');
+    for (let i = 0; i < 200 && !schermo().slice(da).includes('copiato'); i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+
+    assert.equal(copiato, 'secondo prompt\ncon due righe', 'copia il prompt scelto, a capo compresi');
+    assert.match(schermo().slice(da), /copiato/, 'e lo dice in fondo');
+    assert.equal(wrapper.inOverlay, true, 'restando nell albero');
+
+    await premiTasti(ESCI);
+    await attesa;
+  }
+
+  // Copiatore che fallisce — su Linux basta non avere `xclip`: non si dice
+  // "copiato", o si crederebbe di avere il testo in mano.
+  pulisciCartella();
+  creaTranscript(sessionId, CARTELLA, [
+    msg('a', null, 'user', 'primo prompt', 1),
+    msg('b', 'a', 'assistant', 'prima risposta', 2),
+    { type: 'last-prompt', leafUuid: 'b', sessionId },
+  ]);
+  {
+    const { wrapper, schermo } = wrapperFinto(sessionId, CARTELLA);
+    wrapper.copiaNegliAppunti = async () => false;
+
+    const attesa = wrapper.mostraOverlay();
+    await attendiPrompt(schermo);
+    const da = schermo().length;
+    await premiTasti('c');
+    for (let i = 0; i < 200 && !schermo().slice(da).includes('non sono riuscito'); i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.match(schermo().slice(da), /non sono riuscito a copiare/, 'lo dice invece di tacere');
+
+    await premiTasti(ESCI);
+    await attesa;
+  }
+
+  pulisciCartella();
+}
+
 const prove = [
   testCancEsceDaOgniSchermata,
+  testCCopiaIlPromptScelto,
   testIlTastoPApreLaCodaESiTornaAllAlbero,
   testIlTastoNApreLeNoteESiTornaAllAlbero,
   testIlTastoIApreLeIstruzioniESiTornaAllAlbero,
+  testF12ApreLeImpostazioniESiTornaAllAlbero,
+  testIlCambioDiTeamDaLoginRiattivaLaCoda,
   testTastiPerCambiareConversazioneOCartella,
   testOverlaySenzaTranscript,
   testSenzaTranscriptSiArrivaAiSelettori,
@@ -1697,6 +1866,7 @@ const prove = [
   testSoloConversazioneNonToccaIFile,
   testDoppioInvioNellaStessaLettura,
   testEscNelMenuTornaAllAlbero,
+  testGliAccentiArrivanoIntatti,
 ];
 
 for (const prova of prove) {

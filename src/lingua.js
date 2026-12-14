@@ -27,7 +27,7 @@ cb — branching for Claude Code conversations
                         CB_RADICE, "r" toggles normal start and resume).
                         On resume it lists that folder's conversations, each
                         with its own tree: ↑↓ pick, enter goes into the tree
-  cb --tasto <key>      same, with another shortcut: "f2", "esc esc", "ctrl+shift+b"
+  cb --tasto <key>      same, with another shortcut: "f2", "esc esc", "ctrl+alt"
                         (function keys are free; ctrl+g is taken by Claude Code)
   cb --senza-file       on a branch switch do NOT restore files, only the conversation
   cb --tasti            print the bytes of the keys pressed, and write
@@ -42,6 +42,11 @@ cb — branching for Claude Code conversations
                         (7); without --esegui it only shows what it would remove.
                         cb does it by itself too, once a day, over 2 months
                         (CB_GIORNI_PULIZIA, 0 turns it off)
+  cb lavori [--libera <file>]
+                        who holds which file in this folder, and how to free one
+  cb squadra [--accendi|--spegni]
+                        the squad on a shared folder: state, and the switch that
+                        installs or removes its hooks
   cb --impostazioni     settings screen: language, work folder, shortcut
                         (it opens by itself the first time)
   cb --version          version number
@@ -64,6 +69,29 @@ with CB_LINGUA (en, it).
     sessioneNonTrovata: (id) => `Session not found: ${id}`,
     ramoNonValido: (n, massimo) => `Branch ${n} is not valid (1-${massimo}).`,
     comandoSconosciuto: (comando) => `Unknown command: ${comando}`,
+    // `cb lavori`. La
+    // conferma serve a dirle che il messaggio e' partito, e basta quella.
+    nessunaIstanza: 'No other Claude instance is working in this folder.',
+    nienteInMano: '(nothing in hand)',
+    liberaSenzaFile: 'cb lavori --libera <file>: which file?',
+    liberato: (file) => `${file} is free again.`,
+    nonEraPreso: (file) => `${file} was not held by anyone.`,
+    // `cb squadra`. E' il posto dove si guarda quando le istanze non si vedono, quindi
+    // dice sempre tutt'e due le cose: l'interruttore **e** gli hook. L'uno senza
+    // gli altri non fa niente, ed e' esattamente l'errore che si viene a cercare.
+    squadraInterruttore: 'switch',
+    squadraGanci: 'hooks',
+    ganciCompleti: 'installed (all four events)',
+    ganciMancanti: (n) => (n === 0 ? 'not installed' : `incomplete: only ${n} of 5`),
+    ganciAltrove: (atteso) =>
+      `  the installed hooks point somewhere else. Expected: ${atteso}\n  Run cb squadra --accendi to fix them.`,
+    squadraComeAccendere: '\nTurn it on with: cb squadra --accendi   (off again with --spegni)',
+    squadraAccesa: 'squad on: hooks installed, setting saved.',
+    squadraSpenta: 'squad off: hooks removed, setting saved.',
+    copiaFatta: (dove) => `a copy of the previous settings is in ${dove}`,
+    settingsRotto: (dove) =>
+      `${dove} is not valid JSON: nothing was written.\n  Fix it (or move it) and try again — cb does not overwrite a file it cannot read.`,
+    settingsNonScritto: (dove) => `could not write ${dove}.`,
     quanteSessioni: (n) => `${n} sessions`,
     sceltaNonValida: 'Invalid choice.',
     chiediSessione: (massimo) => `\nSession (1-${massimo}): `,
@@ -140,11 +168,11 @@ with CB_LINGUA (en, it).
       'remember',
     ],
     legendaMenu: [
-      '↑↓ pick   ←→ the prompt   1-3 direct choice   enter confirm   i help   esc back   canc exit',
-      '↑↓ pick  ←→ the prompt  1-3 direct choice  enter confirm  i help  esc back  canc exit',
-      '↑↓ pick  ←→ prompt  enter confirm  i help  esc back  canc exit',
-      '↑↓ ←→ enter  i help  esc back  canc exit',
-      '↑↓ ←→ enter  i  esc back  canc exit',
+      '↑↓ pick   ←→ the prompt   1-3 direct choice   enter confirm   f12 settings   esc back   canc exit',
+      '↑↓ pick  ←→ the prompt  1-3 direct choice  enter confirm  f12 settings  esc back  canc exit',
+      '↑↓ pick  ←→ prompt  enter confirm  f12 settings  esc back  canc exit',
+      '↑↓ ←→ enter  f12 settings  esc back  canc exit',
+      '↑↓ ←→ enter  esc back  canc exit',
     ],
     invioConFile: 'enter restart',
     invioSenzaFile: 'enter restart (files stay as they are)',
@@ -167,18 +195,28 @@ with CB_LINGUA (en, it).
     barraMinima: (uscita) => `←→↑↓ the point  enter restart  ${uscita}`,
     // Tasti in piu' disponibili solo dentro la sessione, e nome dell'uscita
     // quando l'albero e' stato aperto dal selettore delle conversazioni.
-    extraLunga: 'c folder and conversation   m profile   p queue   n notes   i help',
-    extraCorta: 'c other conv.   m profile   p queue   n notes   i help',
+    extraLunga:
+      'c copy the prompt   r folder and conversation   m profile   p queue   n notes   f12 settings',
+    extraCorta: 'c copy   r other conv.   m profile   p queue   n notes   f12 settings',
+    // Il gradino sotto: si abbreviano le voci invece di perderne una. La scala
+    // perde voci intere solo quando non c'e' altro da stringere, e qui c'era —
+    // «r other conv.» e «f12 settings» dicono la stessa cosa in piu' colonne.
+    extraMinima: 'c copy   r conv.   m profile   p queue   n notes   f12 sett.',
+    // La nota di un attimo in fondo all'albero, dopo aver premuto `c`. Il caso
+    // brutto si dice: su Linux serve `xclip`, e senza non succede niente — un
+    // tasto che tace lascia credere di avere il testo negli appunti.
+    copiato: 'copied',
+    nonCopiato: 'could not copy',
     // Profili: si vedono solo se ne hai configurato almeno uno.
     qualeProfilo: 'which profile?',
     profiloBase: "Claude, the way you launched it",
     profiloResta: 'the conversation stays where it is: only the process restarts',
     legendaProfili: [
-      '↑↓ pick   enter confirm   i help   esc back   canc exit',
-      '↑↓ pick  enter confirm  i help  esc back  canc exit',
-      '↑↓ pick  enter  i help  esc back  canc exit',
-      '↑↓ enter  i help  esc back  canc exit',
-      '↑↓ enter  i  esc back  canc exit',
+      '↑↓ pick   enter confirm   f12 settings   esc back   canc exit',
+      '↑↓ pick  enter confirm  f12 settings  esc back  canc exit',
+      '↑↓ pick  enter  f12 settings  esc back  canc exit',
+      '↑↓ enter  esc back  canc exit',
+      '↑↓ enter  esc back  canc exit',
     ],
     escElencoLunga: 'back to the list',
     escElencoCorta: 'list',
@@ -209,15 +247,15 @@ with CB_LINGUA (en, it).
     // Vedi la nota sulla tabella italiana: la scala perde voci intere, non le
     // parole che le spiegano.
     legende: [
-      'enter queue   shift+enter new line   ←→ in the text   ↑↓ pick and edit   ctrl+↑↓ move   ctrl+s stop   ctrl+x skip   ctrl+canc remove   f1 help   esc back   canc exit',
-      'enter queue  shift+enter new line  ←→ in the text  ↑↓ pick and edit  ctrl+↑↓ move  ctrl+s stop  ctrl+x skip  ctrl+canc remove  f1 help  esc back  canc exit',
-      'enter queue  shift+enter new line  ←→ in the text  ↑↓ pick and edit  ctrl+↑↓ move  ctrl+s/x stop,skip  ctrl+canc remove  f1 help  esc back  canc exit',
-      'enter queue  shift+enter new line  ←→ in the text  ↑↓ edit  ctrl+↑↓ move  ctrl+s/x stop,skip  ctrl+canc remove  f1 help  esc back  canc exit',
-      'enter queue  shift+enter new line  ←→ in the text  ↑↓ edit  ctrl+canc remove  f1 help  esc back  canc exit',
-      'enter queue  shift+enter new line  ←→ in the text  ctrl+canc remove  f1 help  esc back  canc exit',
-      'enter queue  ←→ in the text  ctrl+canc remove  f1 help  esc back  canc exit',
+      'enter queue   shift+enter new line   ←→ in the text   ↑↓ pick and edit   ctrl+↑↓ move   ctrl+s stop   ctrl+x skip   ctrl+canc remove   f12 settings   esc back   canc exit',
+      'enter queue  shift+enter new line  ←→ in the text  ↑↓ pick and edit  ctrl+↑↓ move  ctrl+s stop  ctrl+x skip  ctrl+canc remove  f12 settings  esc back  canc exit',
+      'enter queue  shift+enter new line  ←→ in the text  ↑↓ pick and edit  ctrl+↑↓ move  ctrl+s/x stop,skip  ctrl+canc remove  f12 settings  esc back  canc exit',
+      'enter queue  shift+enter new line  ←→ in the text  ↑↓ edit  ctrl+↑↓ move  ctrl+s/x stop,skip  ctrl+canc remove  f12 settings  esc back  canc exit',
+      'enter queue  shift+enter new line  ←→ in the text  ↑↓ edit  ctrl+canc remove  f12 settings  esc back  canc exit',
+      'enter queue  shift+enter new line  ←→ in the text  ctrl+canc remove  esc back  canc exit',
+      'enter queue  ←→ in the text  ctrl+canc remove  esc back  canc exit',
       // Vedi le note: l'ultima tiene f1 e lascia cadere il resto.
-      'enter queue  ←→ in the text  f1 help  esc back  canc exit',
+      'enter queue  ←→ in the text  esc back  canc exit',
     ],
     // Cosa l'hook antepone al prompt quando lo consegna a Claude: senza, un
     // prompt breve arriva senza contesto e sembra una frase caduta dal nulla.
@@ -230,13 +268,12 @@ with CB_LINGUA (en, it).
     // Il legame con la cartella e non con la conversazione e' la cosa meno
     // ovvia della schermata, ed e' la ragione per cui esiste: va detto in cima.
     sottotitolo: (cartella) => `of ${cartella} — the same in every session here`,
-    vuota: 'no note yet: write a title, enter, then the body',
+    vuota: 'no note yet: write one and press enter',
     quante: (n) => (n === 1 ? '1 note' : `${n} notes`),
-    // Solo il titolo si annuncia facoltativo: e' l'informazione che serve, perche'
-    // e' il campo che si puo' saltare. Scrivere «obbligatorio» sull'altro
-    // ripeterebbe la stessa cosa al contrario.
-    titoloNota: 'title (optional)',
-    corpo: 'body',
+    // Il nome del campo quando e' vuoto. Una nota e' un testo e basta: non c'e'
+    // piu' un titolo da distinguere, quindi il campo si chiama con quello che
+    // contiene invece che con la sua posizione.
+    corpo: 'the note',
     // Il posto della nota nuova resta annunciato in fondo anche quando il cursore
     // sta altrove: senza, l'elenco sembrerebbe finire con l'ultima nota.
     nuova: 'new note',
@@ -250,26 +287,26 @@ with CB_LINGUA (en, it).
     // toglierebbe, e va saputo anche quando sono scorse fuori dallo schermo.
     quanteSegnate: (n) => (n === 1 ? '1 marked' : `${n} marked`),
     legendeRicerca: [
-      'type to search   ↑↓ move through the matches   ctrl+enter to the bar   enter edit this one   ctrl+space mark   ctrl+canc delete   f1 help   esc back   canc exit',
-      'type to search  ↑↓ matches  ctrl+enter to the bar  enter edit  ctrl+space mark  ctrl+canc delete  f1 help  esc back  canc exit',
-      'type to search  ↑↓ matches  ctrl+enter to the bar  ctrl+space mark  ctrl+canc delete  f1 help  esc back  canc exit',
-      'type to search  ↑↓ matches  ctrl+enter bar  ctrl+canc delete  f1 help  esc back  canc exit',
-      'search  ↑↓ matches  ctrl+canc delete  f1 help  esc back  canc exit',
-      'search  ↑↓ matches  f1 help  esc back  canc exit',
+      'type to search   ↑↓ move through the matches   ctrl+enter to the bar   enter edit this one   ctrl+space mark   ctrl+canc delete   f12 settings   esc back   canc exit',
+      'type to search  ↑↓ matches  ctrl+enter to the bar  enter edit  ctrl+space mark  ctrl+canc delete  f12 settings  esc back  canc exit',
+      'type to search  ↑↓ matches  ctrl+enter to the bar  ctrl+space mark  ctrl+canc delete  f12 settings  esc back  canc exit',
+      'type to search  ↑↓ matches  ctrl+enter bar  ctrl+canc delete  esc back  canc exit',
+      'search  ↑↓ matches  ctrl+canc delete  esc back  canc exit',
+      'search  ↑↓ matches  esc back  canc exit',
     ],
     // Vedi la nota sulla tabella italiana: si perdono voci intere, mai le parole
     // che le spiegano.
     legende: [
-      'enter title→body, then save   shift+enter new line   ←→ in the text   ctrl+enter into the bar   ctrl+f search   ctrl+space mark   ctrl+canc delete   ↑↓ notes   f1 help   esc back   canc exit',
-      'enter save  shift+enter new line  ←→ in the text  ctrl+enter into the bar  ctrl+f search  ctrl+space mark  ctrl+canc delete  ↑↓ notes  f1 help  esc back  canc exit',
-      'enter save  shift+enter new line  ←→ in the text  ctrl+enter bar  ctrl+f search  ctrl+space mark  ctrl+canc delete  f1 help  esc back  canc exit',
-      'enter save  shift+enter new line  ←→ in the text  ctrl+enter bar  ctrl+f search  ctrl+canc delete  ↑↓ notes  f1 help  esc back  canc exit',
-      'enter save  shift+enter new line  ←→ in the text  ctrl+enter bar  ctrl+f search  ctrl+canc delete  f1 help  esc back  canc exit',
-      'enter save  shift+enter new line  ←→ in the text  ctrl+f search  ctrl+canc delete  f1 help  esc back  canc exit',
-      'enter save  shift+enter new line  ←→ in the text  ctrl+f search  f1 help  esc back  canc exit',
-      'enter save  ←→ in the text  ctrl+f search  f1 help  esc back  canc exit',
+      'enter saves and opens the next   shift+enter new line   ←→ in the text   ctrl+enter into the bar   ctrl+f search   ctrl+space mark   ctrl+canc delete   ↑↓ notes   f12 settings   esc back   canc exit',
+      'enter save  shift+enter new line  ←→ in the text  ctrl+enter into the bar  ctrl+f search  ctrl+space mark  ctrl+canc delete  ↑↓ notes  f12 settings  esc back  canc exit',
+      'enter save  shift+enter new line  ←→ in the text  ctrl+enter bar  ctrl+f search  ctrl+space mark  ctrl+canc delete  f12 settings  esc back  canc exit',
+      'enter save  shift+enter new line  ←→ in the text  ctrl+enter bar  ctrl+f search  ctrl+canc delete  ↑↓ notes  f12 settings  esc back  canc exit',
+      'enter save  shift+enter new line  ←→ in the text  ctrl+enter bar  ctrl+f search  ctrl+canc delete  esc back  canc exit',
+      'enter save  shift+enter new line  ←→ in the text  ctrl+f search  ctrl+canc delete  esc back  canc exit',
+      'enter save  shift+enter new line  ←→ in the text  ctrl+f search  esc back  canc exit',
+      'enter save  ←→ in the text  ctrl+f search  esc back  canc exit',
       // L'ultima tiene f1 e lascia cadere il resto: vedi la tabella italiana.
-      'enter save  ←→ in the text  f1 help  esc back  canc exit',
+      'enter save  ←→ in the text  esc back  canc exit',
     ],
   },
 
@@ -281,11 +318,26 @@ with CB_LINGUA (en, it).
       lingua: 'language',
       radice: 'work folder',
       scorciatoia: 'shortcut',
+      // Le etichette stanno in una colonna di 26 (COLONNA in configura.js): una
+      // che la riempisse tutta incollerebbe il valore al testo.
+      titoliAi: 'ai conversation names',
+      squadra: 'shared folder squad',
       fatto: 'done',
     },
     nomiLingua: { it: 'italiano', en: 'English' },
     scegliCartella: 'enter to type it',
     consigliata: 'recommended',
+    acceso: 'on',
+    spento: 'off',
+    // Cosa fanno davvero le voci che spendono token da sole, sulla riga
+    // selezionata: va detto prima di accenderle, non dopo.
+    spiega: {
+      titoliAi: 'one haiku call names them all: twenty for a fraction of a cent',
+      squadra: 'several Claude instances in one folder stop overwriting each other',
+    },
+    // Le barre dei tasti non nominano piu' l'aiuto — il posto l'hanno preso le
+    // impostazioni — quindi il tasto si dice qui, dove si arriva da ogni schermata.
+    doveSonoLeIstruzioni: 'i opens the help of any screen (f1 where you type text), bar or no bar',
     // Avviso su "esc esc": e' anche la scorciatoia di Claude, e cb la copre solo
     // se i due Esc arrivano entro la finestra.
     avvisoEscEsc: (ms) => [
@@ -293,62 +345,83 @@ with CB_LINGUA (en, it).
       `within ${ms / 1000}s. Slower, and Claude's menu opens instead of the tree.`,
       'Two separate interrupts closer than that open the tree as well.',
     ],
+    // Avviso sulla combinazione di soli modificatori: come si preme, che AltGr
+    // vale quanto Ctrl+Alt (Windows lo manda come Ctrl + Alt destro), e che su
+    // una tastiera italiana resta il tasto di @ e # — cosa da dire prima.
+    avvisoModificatori: [
+      'Press and release them without typing anything in between.',
+      'AltGr counts too: Windows sends it as Ctrl + right Alt.',
+      'It stays the @ and # key: the tree opens only if you type nothing after it.',
+      'Needs Windows Terminal: elsewhere modifiers alone never reach the app.',
+    ],
     nonEsiste: 'this folder does not exist',
     legende: [
-      '↑↓ pick the setting   ←→ change   enter acts on the row   i help   esc keep these',
-      '↑↓ setting   ←→ change   enter acts   i help   esc keep',
-      '↑↓ ←→ enter  i help  esc keep',
-      '↑↓ ←→ enter  i  esc keep',
+      '↑↓ pick the setting   ←→ change   enter acts on the row   esc keep these',
+      '↑↓ setting   ←→ change   enter acts   esc keep',
+      '↑↓ ←→ enter  esc keep',
+      '↑↓ ←→ enter  esc keep',
     ],
     legendeTesto: [
-      'type the path   ~ is your home   enter confirms   f1 help   esc leaves it as it was',
-      'type the path   enter ok   f1 help   esc back',
-      'enter ok   f1 help   esc back',
-      'enter ok   f1   esc back',
+      'type the path   ~ is your home   enter confirms   esc leaves it as it was',
+      'type the path   enter ok   esc back',
+      'enter ok   esc back',
+      'enter ok   esc back',
     ],
   },
 
   // src/cartelle.js — selettore della cartella di lavoro
   cartelle: {
     legende: [
-      '↑↓ scroll   →← open/close   space open/close   r switch mode   enter confirm   i help   esc back   canc exit',
-      '↑↓ scroll  →← open/close  space open/close  r switch mode  enter confirm  i help  esc back  canc exit',
-      '↑↓ scroll  →← open/close  r mode  enter ok  i help  esc back  canc exit',
-      '↑↓ →←  r mode  enter ok  i help  esc back  canc exit',
+      '↑↓ scroll   →← open/close   space open/close   r switch mode   enter confirm   f12 settings   + new folder   esc back   canc exit',
+      '↑↓ scroll  →← open/close  space open/close  r switch mode  enter confirm  f12 settings  + new folder  esc back  canc exit',
+      '↑↓ scroll  →← open/close  r mode  enter ok  f12 settings  + new folder  esc back  canc exit',
+      '↑↓ →←  r mode  enter ok  f12 settings  + new folder  esc back  canc exit',
       // Ogni lettera singola apre la propria voce: in mezzo ad altri tasti non
       // si colora, perche' li' una lettera sola e' una parola (vedi coloraTasti).
-      '↑↓ →← enter  r mode  i help  esc back  canc exit',
-      '↑↓ →← enter  r mode  i  esc back  canc exit',
+      '↑↓ →← enter  r mode  + new folder  esc back  canc exit',
+      '↑↓ →← enter  r mode  + new folder  esc back  canc exit',
     ],
     // Con almeno un profilo configurato: `m` lo alterna, come `r` fa col modo.
     legendeConProfilo: [
-      '↑↓ scroll   →← open/close   r switch mode   m profile   enter confirm   i help   esc back   canc exit',
-      '↑↓ scroll  →← open/close  r switch mode  m profile  enter confirm  i help  esc back  canc exit',
-      '↑↓ scroll  →← open/close  r mode  m profile  enter ok  i help  esc back  canc exit',
-      '↑↓ →←  r mode  m profile  enter ok  i help  esc back  canc exit',
-      '↑↓ →← enter  r mode  m profile  i help  esc back  canc exit',
-      '↑↓ →← enter  r mode  m profile  i  esc back  canc exit',
+      '↑↓ scroll   →← open/close   r switch mode   m profile   enter confirm   f12 settings   + new folder   esc back   canc exit',
+      '↑↓ scroll  →← open/close  r switch mode  m profile  enter confirm  f12 settings  + new folder  esc back  canc exit',
+      '↑↓ scroll  →← open/close  r mode  m profile  enter ok  f12 settings  + new folder  esc back  canc exit',
+      '↑↓ →←  r mode  m profile  enter ok  f12 settings  + new folder  esc back  canc exit',
+      '↑↓ →← enter  r mode  m profile  + new folder  esc back  canc exit',
+      '↑↓ →← enter  r mode  m profile  + new folder  esc back  canc exit',
     ],
     titolo: '  Working folder for Claude',
     modoRipresa: 'resume a conversation (-r)',
     modoNormale: 'normal start',
     conProfilo: (nome) => `profile: ${nome}`,
+    // Cartella nuova: si scrive il nome in un campo sotto l'albero, dentro alla
+    // cartella scelta. Il nome del genitore si dice, o non si saprebbe dove
+    // finisce quella che stai creando.
+    nuovaIn: (cartella) => `new folder in ${cartella}: `,
+    nuovaLegende: [
+      'type the name   enter creates it   f12 settings   esc never mind',
+      'type the name   enter creates it   esc never mind',
+      'enter creates it   esc never mind',
+    ],
+    // Il nome non va bene: si dice **perche'**, invece di non fare niente.
+    nomeNonValido: 'a name cannot contain  \\ / : * ? " < > |  nor be . or ..',
+    nuovaNonCreata: (motivo) => `cannot create it: ${motivo}`,
   },
 
   // src/conversazioni.js — selettore delle conversazioni passate
   conversazioni: {
     legende: [
       [
-        '↑↓ pick the conversation   enter go into the tree   i help   esc back   canc exit',
-        '↑↓ pick the conversation  enter go into the tree  i help  esc back  canc exit',
-        '↑↓ conversation  enter tree  i help  esc back  canc exit',
-        '↑↓ conversation  enter tree  i  esc back  canc exit',
+        '↑↓ pick the conversation   enter go into the tree   f12 settings   esc back   canc exit',
+        '↑↓ pick the conversation  enter go into the tree  f12 settings  esc back  canc exit',
+        '↑↓ conversation  enter tree  f12 settings  esc back  canc exit',
+        '↑↓ conversation  enter tree  esc back  canc exit',
       ],
       [
-        '←→↑↓ wasd pick the point, across prompts and branches   enter restart here   i help   esc back   canc exit',
-        '←→↑↓ wasd pick the point  enter restart  i help  esc back  canc exit',
-        '←→↑↓ pick the point  enter restart  i help  esc back  canc exit',
-        '←→↑↓ the point  enter restart  i  esc back  canc exit',
+        '←→↑↓ wasd pick the point, across prompts and branches   enter restart here   f12 settings   esc back   canc exit',
+        '←→↑↓ wasd pick the point  enter restart  f12 settings  esc back  canc exit',
+        '←→↑↓ pick the point  enter restart  f12 settings  esc back  canc exit',
+        '←→↑↓ the point  enter restart  esc back  canc exit',
       ],
     ],
     quante: (n) => (n === 1 ? '1 conversation' : `${n} conversations`),
@@ -367,18 +440,19 @@ with CB_LINGUA (en, it).
     invioPerTornare: 'enter to go back to Claude',
     // Da un avviso non si risale da nessuna parte: dietro c'e' Claude, e i due
     // tasti fanno la stessa cosa. Si scrivono quindi insieme, come nell'albero.
-    tastiAvviso: 'c pick folder and conversation   i help   esc/canc exit',
+    tastiAvviso: 'r pick folder and conversation   f12 settings   esc/canc exit',
     // Le stesse voci della barra dell'albero: queste schermate lo sostituiscono,
     // quindi devono accettarne i tasti.
-    tastiAvvisoCompleta: 'c other conv.   m profile   p queue   n notes   i help   esc/canc exit',
+    tastiAvvisoCompleta:
+      'r other conv.   m profile   p queue   n notes   f12 settings   esc/canc exit',
     senzaTranscript: (scorciatoia, sessione) => [
       'This conversation has no transcript on disk yet.',
       '',
       'Claude writes it at the first exchange: send a prompt, wait for the',
       `answer, then press ${scorciatoia} again.`,
       '',
-      'Or start somewhere else: c opens the folder navigator, where "r"',
-      'switches between resuming a conversation and starting a new one.',
+      'Or start somewhere else: r opens the folder navigator, where the same',
+      'key switches between resuming a conversation and starting a new one.',
       '',
       'm picks the profile to run Claude under — here is the best moment,',
       'with no conversation to carry over yet.',
@@ -434,6 +508,55 @@ with CB_LINGUA (en, it).
     scorciatoiaIgnota: (testo) => `shortcut not recognised: ${testo}`,
   },
 
+  // src/lavori.js, hooks/cb-hook.mjs — la squadra: piu' istanze di
+  // Claude sulla stessa cartella. Questi testi non li legge l'utente, li legge
+  // **Claude**: finiscono nel suo contesto, quindi sono istruzioni operative e
+  // non prosa. Corti, perche' ogni riga e' contesto speso in ogni istanza.
+  squadra: {
+    // Cio' che un'istanza sa della squadra. Arriva una volta, all'ingresso, e
+    // **anche entrando da soli**: spiega un rifiuto prima che arrivi.
+    presentazione: (nome, altre) =>
+      [
+        `[cb] You are instance ${nome} in this folder. The working copy is one, and shared.`,
+        altre
+          ? `Working here right now: ${altre}.`
+          : 'You are the only one for now; others can join at any moment.',
+        'A file you edit is reserved for you until your turn ends. If an edit is',
+        'denied, another instance is writing it right now: work on something else',
+        'and come back to it, do not retry in a loop.',
+      ].join('\n'),
+    // Il rifiuto. Lo legge Claude nel momento in cui gli viene negato l'Edit,
+    // quindi dice **chi**, **da quanto**, e cosa fare invece.
+    negato: (file, chi, secondi) =>
+      `[cb] ${file} is being written by instance ${chi} (${secondi}s ago). ` +
+      'Their turn is still running. Work on another file and come back to it. ' +
+      'Retrying immediately will fail the same way.',
+  },
+
+  // src/squadra.js — la schermata della squadra. Questa la legge l'utente, non
+  // Claude: e' l'unica parte della funzione che parla a un umano.
+  squadraSchermo: {
+    titolo: 'the squad on this folder',
+    sottotitolo: 'who else is working here, and what they hold',
+    nessuna: 'nobody else is working in this folder',
+    nienteInMano: 'idle',
+    quantiFile: (n) => (n === 1 ? '1 file' : `${n} files`),
+    // Cosa sta facendo un'istanza. Due righe diverse perche' sono due cose
+    // diverse: una presa e' un file **bloccato adesso**, l'ultimo toccato e' solo
+    // dove stava lavorando. Senza la seconda la schermata era quasi sempre vuota —
+    // le prese si mollano a fine turno, e si guarda fra un turno e l'altro.
+    staScrivendo: (file) => `writing ${file}`,
+    ultimiFile: (file) => `was on ${file}`,
+    vista: (quando) => `seen ${quando} ago`,
+    inMano: 'files held right now',
+    legende: [
+      '↑↓ pick a file   x free it   i help   f12 settings   esc back   canc exit',
+      '↑↓ file   x free   i help   f12 settings   esc back   canc exit',
+      '↑↓   x free   i help   esc back   canc exit',
+      '↑↓  x free  esc back  canc exit',
+    ],
+  },
+
   // src/istruzioni.js — una pagina per schermata. Le righe rientrate di due
   // spazi sono voci di tasti e si colorano da se': `coloraTasti` riconosce la
   // testa di ogni voce e si ferma alla prima parola che non e' un tasto, quindi
@@ -458,11 +581,14 @@ with CB_LINGUA (en, it).
         '  ←→↑↓ wasd  pick the point: left and right between prompts, up and',
         '  down between branches',
         '  enter  opens the menu of what to bring back',
-        '  c  change folder and conversation',
+        '  c  copy the picked prompt to the clipboard',
+        '  r  change folder and conversation, or start a new one',
         '  m  relaunch Claude under another environment profile',
         '  p  the prompt queue',
         '  n  the notes of this folder',
+        '  l  who else is working in this folder',
         '  i/f1  this help',
+        '  f12  the settings, from here and from every other screen',
         '  esc/canc  back to Claude',
         '',
         'Worth knowing',
@@ -473,6 +599,8 @@ with CB_LINGUA (en, it).
         'to reload a conversation into a live process.',
         'The tree scrolls with the arrows only: while a cb screen is up the',
         'mouse stays free to select and copy.',
+        'Copying with "c" takes the whole prompt, line breaks and all — more',
+        'than the mouse gets you from a box that shows only three lines.',
       ],
     },
 
@@ -491,6 +619,7 @@ with CB_LINGUA (en, it).
         '  r  remember this choice for next time',
         '  enter  confirm and restart',
         '  i/f1  this help',
+        '  f12  the settings',
         '  esc  back to the tree',
         '  canc  exit everything',
         '',
@@ -517,6 +646,7 @@ with CB_LINGUA (en, it).
         '  ↑↓  pick the profile',
         '  enter  relaunch Claude under it',
         '  i/f1  this help',
+        '  f12  the settings',
         '  esc  back',
         '  canc  exit everything',
         '',
@@ -539,7 +669,9 @@ with CB_LINGUA (en, it).
         '  m  relaunch Claude under another environment profile',
         '  p  the prompt queue',
         '  n  the notes of this folder',
+        '  l  who else is working in this folder',
         '  i/f1  this help',
+        '  f12  the settings',
         '  esc/canc  back to Claude',
         '',
         'Worth knowing',
@@ -564,8 +696,12 @@ with CB_LINGUA (en, it).
         '  space  opens and closes, like the arrows',
         '  r  switches between resuming a conversation and starting fresh',
         '  m  picks the profile to run Claude under',
+        '  +  makes a folder inside the chosen one: type the name, enter creates',
+        '  it. Once made the cursor moves onto it — but it is not picked yet:',
+        '  that still takes enter.',
         '  enter  confirm the folder',
         '  i/f1  this help',
+        '  f12  the settings',
         '  esc  back',
         '  canc  exit everything',
         '',
@@ -589,6 +725,7 @@ with CB_LINGUA (en, it).
         '  ↑↓  pick the conversation',
         '  enter  step into the tree, and pick the point to restart from',
         '  i/f1  this help',
+        '  f12  the settings',
         '  esc  back to the folders',
         '  canc  exit everything',
         '',
@@ -620,6 +757,7 @@ with CB_LINGUA (en, it).
         '  ctrl+x  skip: steps over that one prompt only',
         '  ctrl+canc  remove the chosen prompt',
         '  f1  this help',
+        '  f12  the settings',
         '  esc  back',
         '  canc  exit everything',
         '',
@@ -645,6 +783,32 @@ with CB_LINGUA (en, it).
       ],
     },
 
+    squadra: {
+      titolo: 'the squad on this folder',
+      righe: [
+        'Several Claude instances can work in this folder at the same time.',
+        'They share one working copy, so cb keeps them from overwriting each',
+        'other: a file one of them is writing is reserved until its turn ends,',
+        'and the others are refused with a reason that names who holds it.',
+        '',
+        'Keys',
+        '  ↑↓  pick one of the held files',
+        '  x  free it, whoever holds it',
+        '  i/f1  this help',
+        '  f12  the settings',
+        '  esc  back',
+        '  canc  exit everything',
+        '',
+        'Worth knowing',
+        'Freeing a file destroys nothing: it becomes takeable again, and the',
+        'next instance that writes it takes it. Use it when a refusal is wrong.',
+        'Instances that stop answering drop out on their own, and their files',
+        'with them: there is nothing to clean up by hand.',
+        'Only Edit and Write go through this. A shell command that writes a',
+        'file — sed -i, a redirection, a build script — is not stopped.',
+        'The squad is off unless you turn it on, from the settings (f12).',
+      ],
+    },
     note: {
       titolo: 'the notes of this folder',
       righe: [
@@ -653,27 +817,29 @@ with CB_LINGUA (en, it).
         'useful precisely when the conversation you wrote it in is over.',
         '',
         'Keys',
-        '  type  the title, then the body',
-        '  enter  from the title steps down to the body, from the body saves',
-        '  shift+enter  new line inside the body',
-        '  ←→  move the cursor inside the field you are writing',
+        '  type  the note',
+        '  enter  saves it and opens the next one',
+        '  shift+enter  new line inside the note',
+        '  ←→  move the cursor inside the text',
         '  ctrl+enter  puts the note in Claude\'s input bar, unsent',
         '  ctrl+f  search the notes',
         '  ctrl+space  mark the chosen note',
         '  ctrl+canc  delete the marked ones',
         '  ↑↓  pick a note',
         '  f1  this help',
+        '  f12  the settings',
         '  esc  back',
         '  canc  exit everything',
         '',
         'Worth knowing',
-        'The cursor always starts on the title: from the title you go down to',
-        'the body, from the body you cannot go up, and starting on the body the',
-        'title of an old note would be impossible to fix.',
+        'A note is a text and nothing else. It used to have a title too, and',
+        'that meant writing the same thing twice: notes are one line, mostly.',
+        'Old notes that had one keep it as their first line.',
+        'An emptied note disappears: that is how you delete one.',
         'With ctrl+enter the text lands in the bar ready to fix or finish, and',
         'you send it: the queue sends, the notes hand over.',
-        'What you paste is one note, newlines and all, and it stays in the field',
-        'you are writing in. In the title, one line by nature, they turn to spaces.',
+        'What you paste is one note, newlines and all: it is not split in two',
+        'at a point you did not choose.',
         'The help is on f1 and not on i for the same reason as the queue: here',
         'i is a letter.',
       ],
@@ -682,8 +848,8 @@ with CB_LINGUA (en, it).
     configura: {
       titolo: 'the settings',
       righe: [
-        'The three things worth choosing once. You come back here with',
-        'cb --impostazioni.',
+        'The things worth choosing once. You come back here with f12, from any',
+        'screen, or with cb --impostazioni.',
         '',
         'Keys',
         '  ↑↓  pick the setting',
@@ -700,7 +866,9 @@ with CB_LINGUA (en, it).
         'With "esc esc" the shortcut is also Claude\'s own rewind: cb covers it',
         'only when the two Esc arrive close enough together.',
         'Changing language relaunches cb once, or the first session would come',
-        'out half in one language and half in the other.',
+        'out half in one language and half in the other. Opened with f12 from',
+        'inside a session there is no relaunch: the new language is there next',
+        'time.',
       ],
     },
   },
@@ -731,7 +899,7 @@ cb — branching per conversazioni Claude Code
                         radice da CB_RADICE, "r" alterna avvio normale e ripresa).
                         In ripresa mostra le conversazioni della cartella, ognuna
                         con il suo albero: ↑↓ scegli, invio entra nell'albero
-  cb --tasto <tasto>    come sopra con un'altra scorciatoia: "f2", "esc esc", "ctrl+shift+b"
+  cb --tasto <tasto>    come sopra con un'altra scorciatoia: "f2", "esc esc", "ctrl+alt"
                         (i tasti funzione sono liberi; ctrl+g lo usa Claude Code)
   cb --senza-file       cambiando ramo NON ripristina i file, solo la conversazione
   cb --tasti            stampa i byte dei tasti e scrive ~/.claude/cb/diagnosi.log
@@ -746,6 +914,12 @@ cb — branching per conversazioni Claude Code
                         di N giorni (7); senza --esegui dice solo cosa toglierebbe.
                         cb lo fa anche da solo, una volta al giorno, oltre i 2 mesi
                         (CB_GIORNI_PULIZIA, con 0 si spegne)
+  cb lavori [--libera <file>]
+                        chi ha in mano quale file in questa cartella, e come
+                        liberarne uno
+  cb squadra [--accendi|--spegni]
+                        la squadra sulla cartella condivisa: stato, e l'interruttore
+                        che installa o toglie i suoi hook
   cb --impostazioni     schermata delle impostazioni: lingua, cartella, scorciatoia
                         (la prima volta si apre da sola)
   cb --version          numero di versione
@@ -767,6 +941,29 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
     sessioneNonTrovata: (id) => `Sessione non trovata: ${id}`,
     ramoNonValido: (n, massimo) => `Ramo ${n} non valido (1-${massimo}).`,
     comandoSconosciuto: (comando) => `Comando sconosciuto: ${comando}`,
+    // `cb lavori`. La
+    // conferma serve a dirle che il messaggio e' partito, e basta quella.
+    nessunaIstanza: "Nessun'altra istanza di Claude sta lavorando in questa cartella.",
+    nienteInMano: '(niente in mano)',
+    liberaSenzaFile: 'cb lavori --libera <file>: quale file?',
+    liberato: (file) => `${file} è di nuovo libero.`,
+    nonEraPreso: (file) => `${file} non era in mano a nessuno.`,
+    // `cb squadra`. E' il posto dove si guarda quando le istanze non si vedono, quindi
+    // dice sempre tutt'e due le cose: l'interruttore **e** gli hook. L'uno senza
+    // gli altri non fa niente, ed e' esattamente l'errore che si viene a cercare.
+    squadraInterruttore: 'interruttore',
+    squadraGanci: 'hook',
+    ganciCompleti: 'installati (tutti e quattro gli eventi)',
+    ganciMancanti: (n) => (n === 0 ? 'non installati' : `incompleti: solo ${n} su 5`),
+    ganciAltrove: (atteso) =>
+      `  gli hook installati puntano altrove. Atteso: ${atteso}\n  Sistemali con cb squadra --accendi`,
+    squadraComeAccendere: '\nSi accende con: cb squadra --accendi   (si spegne con --spegni)',
+    squadraAccesa: 'squadra accesa: hook installati, impostazione salvata.',
+    squadraSpenta: 'squadra spenta: hook tolti, impostazione salvata.',
+    copiaFatta: (dove) => `una copia delle impostazioni di prima è in ${dove}`,
+    settingsRotto: (dove) =>
+      `${dove} non è JSON valido: non ho scritto niente.\n  Sistemalo (o spostalo) e riprova — cb non sovrascrive un file che non riesce a leggere.`,
+    settingsNonScritto: (dove) => `non ho potuto scrivere ${dove}.`,
     quanteSessioni: (n) => `${n} sessioni`,
     sceltaNonValida: 'Scelta non valida.',
     chiediSessione: (massimo) => `\nSessione (1-${massimo}): `,
@@ -841,11 +1038,11 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
       'ricordala',
     ],
     legendaMenu: [
-      '↑↓ scegli   ←→ il prompt   1-3 scelta diretta   invio conferma   i istruzioni   esc indietro   canc esci',
-      '↑↓ scegli  ←→ il prompt  1-3 scelta diretta  invio conferma  i istruzioni  esc indietro  canc esci',
-      '↑↓ scegli  ←→ il prompt  invio conferma  i istruzioni  esc indietro  canc esci',
-      '↑↓ ←→ invio  i istruzioni  esc indietro  canc esci',
-      '↑↓ ←→ invio  i  esc indietro  canc esci',
+      '↑↓ scegli   ←→ il prompt   1-3 scelta diretta   invio conferma   f12 impostazioni   esc indietro   canc esci',
+      '↑↓ scegli  ←→ il prompt  1-3 scelta diretta  invio conferma  f12 impostazioni  esc indietro  canc esci',
+      '↑↓ scegli  ←→ il prompt  invio conferma  f12 impostazioni  esc indietro  canc esci',
+      '↑↓ ←→ invio  f12 impostazioni  esc indietro  canc esci',
+      '↑↓ ←→ invio  esc indietro  canc esci',
     ],
     invioConFile: 'invio riparti',
     invioSenzaFile: 'invio riparti (i file restano come sono)',
@@ -866,18 +1063,28 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
     // L'uscita arriva gia' composta: puo' essere un tasto solo o due (vedi
     // `uscita` in vista.js).
     barraMinima: (uscita) => `←→↑↓ il punto  invio riparti  ${uscita}`,
-    extraLunga: 'c cartella e conversazione   m profilo   p coda   n note   i istruzioni',
-    extraCorta: 'c altra conv.   m profilo   p coda   n note   i istruzioni',
+    extraLunga:
+      'c copia il prompt   r cartella e conversazione   m profilo   p coda   n note   f12 impostazioni',
+    extraCorta: 'c copia   r altra conv.   m profilo   p coda   n note   f12 impostazioni',
+    // Il gradino sotto: si abbreviano le voci invece di perderne una. La scala
+    // perde voci intere solo quando non c'e' altro da stringere, e qui c'era —
+    // «r altra conv.» e «f12 impostazioni» dicono la stessa cosa in piu' colonne.
+    extraMinima: 'c copia   r conv.   m profilo   p coda   n note   f12 impost.',
+    // La nota di un attimo in fondo all'albero, dopo aver premuto `c`. Il caso
+    // brutto si dice: su Linux serve `xclip`, e senza non succede niente — un
+    // tasto che tace lascia credere di avere il testo negli appunti.
+    copiato: 'copiato',
+    nonCopiato: 'non sono riuscito a copiare',
     // Profili: si vedono solo se ne hai configurato almeno uno.
     qualeProfilo: 'con quale profilo?',
     profiloBase: "Claude, come l'hai lanciato",
     profiloResta: "la conversazione resta dov'è: riparte solo il processo",
     legendaProfili: [
-      '↑↓ scegli   invio conferma   i istruzioni   esc indietro   canc esci',
-      '↑↓ scegli  invio conferma  i istruzioni  esc indietro  canc esci',
-      '↑↓ scegli  invio  i istruzioni  esc indietro  canc esci',
-      '↑↓ invio  i istruzioni  esc indietro  canc esci',
-      '↑↓ invio  i  esc indietro  canc esci',
+      '↑↓ scegli   invio conferma   f12 impostazioni   esc indietro   canc esci',
+      '↑↓ scegli  invio conferma  f12 impostazioni  esc indietro  canc esci',
+      '↑↓ scegli  invio  f12 impostazioni  esc indietro  canc esci',
+      '↑↓ invio  esc indietro  canc esci',
+      '↑↓ invio  esc indietro  canc esci',
     ],
     escElencoLunga: "torna all'elenco",
     escElencoCorta: 'elenco',
@@ -910,15 +1117,15 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
     // di soli nomi di tasto si legge come una formula. Meglio dire cinque cose
     // che elencarne undici senza dire niente.
     legende: [
-      'invio accoda   shift+invio a capo   ←→ nel testo   ↑↓ scegli e modifica   ctrl+↑↓ sposta   ctrl+s stop   ctrl+x salta   ctrl+canc togli   f1 istruzioni   esc indietro   canc esci',
-      'invio accoda  shift+invio a capo  ←→ nel testo  ↑↓ scegli e modifica  ctrl+↑↓ sposta  ctrl+s stop  ctrl+x salta  ctrl+canc togli  f1 istruzioni  esc indietro  canc esci',
-      'invio accoda  shift+invio a capo  ←→ nel testo  ↑↓ scegli e modifica  ctrl+↑↓ sposta  ctrl+s/x stop,salta  ctrl+canc togli  f1 istruzioni  esc indietro  canc esci',
-      'invio accoda  shift+invio a capo  ←→ nel testo  ↑↓ modifica  ctrl+↑↓ sposta  ctrl+s/x stop,salta  ctrl+canc togli  f1 istruzioni  esc indietro  canc esci',
-      'invio accoda  shift+invio a capo  ←→ nel testo  ↑↓ modifica  ctrl+canc togli  f1 istruzioni  esc indietro  canc esci',
-      'invio accoda  shift+invio a capo  ←→ nel testo  ctrl+canc togli  f1 istruzioni  esc indietro  canc esci',
-      'invio accoda  ←→ nel testo  ctrl+canc togli  f1 istruzioni  esc indietro  canc esci',
+      'invio accoda   shift+invio a capo   ←→ nel testo   ↑↓ scegli e modifica   ctrl+↑↓ sposta   ctrl+s stop   ctrl+x salta   ctrl+canc togli   f12 impostazioni   esc indietro   canc esci',
+      'invio accoda  shift+invio a capo  ←→ nel testo  ↑↓ scegli e modifica  ctrl+↑↓ sposta  ctrl+s stop  ctrl+x salta  ctrl+canc togli  f12 impostazioni  esc indietro  canc esci',
+      'invio accoda  shift+invio a capo  ←→ nel testo  ↑↓ scegli e modifica  ctrl+↑↓ sposta  ctrl+s/x stop,salta  ctrl+canc togli  f12 impostazioni  esc indietro  canc esci',
+      'invio accoda  shift+invio a capo  ←→ nel testo  ↑↓ modifica  ctrl+↑↓ sposta  ctrl+s/x stop,salta  ctrl+canc togli  f12 impostazioni  esc indietro  canc esci',
+      'invio accoda  shift+invio a capo  ←→ nel testo  ↑↓ modifica  ctrl+canc togli  f12 impostazioni  esc indietro  canc esci',
+      'invio accoda  shift+invio a capo  ←→ nel testo  ctrl+canc togli  esc indietro  canc esci',
+      'invio accoda  ←→ nel testo  ctrl+canc togli  esc indietro  canc esci',
       // Vedi le note: l'ultima tiene f1 e lascia cadere il resto.
-      'invio accoda  ←→ nel testo  f1 istruzioni  esc indietro  canc esci',
+      'invio accoda  ←→ nel testo  esc indietro  canc esci',
     ],
     // Cosa l'hook antepone al prompt quando lo consegna a Claude: senza, un
     // prompt breve arriva senza contesto e sembra una frase caduta dal nulla.
@@ -930,13 +1137,12 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
     // Il legame con la cartella e non con la conversazione e' la cosa meno
     // ovvia della schermata, ed e' la ragione per cui esiste: va detto in cima.
     sottotitolo: (cartella) => `di ${cartella} — le stesse in ogni sessione qui`,
-    vuota: 'nessuna nota: scrivi un titolo, invio, poi il corpo',
+    vuota: 'nessuna nota: scrivine una e premi invio',
     quante: (n) => (n === 1 ? '1 nota' : `${n} note`),
-    // Solo il titolo si annuncia facoltativo: e' l'informazione che serve, perche'
-    // e' il campo che si puo' saltare. Scrivere «obbligatorio» sull'altro
-    // ripeterebbe la stessa cosa al contrario.
-    titoloNota: 'titolo (facoltativo)',
-    corpo: 'corpo',
+    // Il nome del campo quando e' vuoto. Una nota e' un testo e basta: non c'e'
+    // piu' un titolo da distinguere, quindi il campo si chiama con quello che
+    // contiene invece che con la sua posizione.
+    corpo: 'la nota',
     // Il posto della nota nuova resta annunciato in fondo anche quando il cursore
     // sta altrove: senza, l'elenco sembrerebbe finire con l'ultima nota.
     nuova: 'nota nuova',
@@ -950,29 +1156,29 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
     // toglierebbe, e va saputo anche quando sono scorse fuori dallo schermo.
     quanteSegnate: (n) => (n === 1 ? '1 segnata' : `${n} segnate`),
     legendeRicerca: [
-      'scrivi per cercare   ↑↓ passa fra le trovate   ctrl+invio nella barra   invio modifica questa   ctrl+spazio segna   ctrl+canc cancella   f1 istruzioni   esc indietro   canc esci',
-      'scrivi per cercare  ↑↓ trovate  ctrl+invio nella barra  invio modifica  ctrl+spazio segna  ctrl+canc cancella  f1 istruzioni  esc indietro  canc esci',
-      'scrivi per cercare  ↑↓ trovate  ctrl+invio nella barra  ctrl+spazio segna  ctrl+canc cancella  f1 istruzioni  esc indietro  canc esci',
-      'scrivi per cercare  ↑↓ trovate  ctrl+invio barra  ctrl+canc cancella  f1 istruzioni  esc indietro  canc esci',
-      'cerca  ↑↓ trovate  ctrl+canc cancella  f1 istruzioni  esc indietro  canc esci',
-      'cerca  ↑↓ trovate  f1 istruzioni  esc indietro  canc esci',
+      'scrivi per cercare   ↑↓ passa fra le trovate   ctrl+invio nella barra   invio modifica questa   ctrl+spazio segna   ctrl+canc cancella   f12 impostazioni   esc indietro   canc esci',
+      'scrivi per cercare  ↑↓ trovate  ctrl+invio nella barra  invio modifica  ctrl+spazio segna  ctrl+canc cancella  f12 impostazioni  esc indietro  canc esci',
+      'scrivi per cercare  ↑↓ trovate  ctrl+invio nella barra  ctrl+spazio segna  ctrl+canc cancella  f12 impostazioni  esc indietro  canc esci',
+      'scrivi per cercare  ↑↓ trovate  ctrl+invio barra  ctrl+canc cancella  esc indietro  canc esci',
+      'cerca  ↑↓ trovate  ctrl+canc cancella  esc indietro  canc esci',
+      'cerca  ↑↓ trovate  esc indietro  canc esci',
     ],
     // Come nella coda: si perdono voci intere, mai le parole che le spiegano.
     // Erano le varianti strette a ridursi a un elenco di nomi di tasto —
     // "invio shift+invio ctrl+invio ctrl+f ctrl+spazio ctrl+canc" — cioe' la
     // barra che si vede sui terminali normali, dove serviva di piu'.
     legende: [
-      'invio titolo→corpo, poi salva   shift+invio a capo   ←→ nel testo   ctrl+invio nella barra   ctrl+f cerca   ctrl+spazio segna   ctrl+canc cancella   ↑↓ note   f1 istruzioni   esc indietro   canc esci',
-      'invio salva  shift+invio a capo  ←→ nel testo  ctrl+invio barra  ctrl+f cerca  ctrl+spazio segna  ctrl+canc cancella  ↑↓ note  f1 istruzioni  esc indietro  canc esci',
-      'invio salva  shift+invio a capo  ←→ nel testo  ctrl+invio barra  ctrl+f cerca  ctrl+spazio segna  ctrl+canc cancella  f1 istruzioni  esc indietro  canc esci',
-      'invio salva  shift+invio a capo  ←→ nel testo  ctrl+invio barra  ctrl+f cerca  ctrl+canc cancella  ↑↓ note  f1 istruzioni  esc indietro  canc esci',
-      'invio salva  shift+invio a capo  ←→ nel testo  ctrl+invio barra  ctrl+f cerca  ctrl+canc cancella  f1 istruzioni  esc indietro  canc esci',
-      'invio salva  shift+invio a capo  ←→ nel testo  ctrl+f cerca  ctrl+canc cancella  f1 istruzioni  esc indietro  canc esci',
-      'invio salva  shift+invio a capo  ←→ nel testo  ctrl+f cerca  f1 istruzioni  esc indietro  canc esci',
-      'invio salva  ←→ nel testo  ctrl+f cerca  f1 istruzioni  esc indietro  canc esci',
+      'invio salva e apre la prossima   shift+invio a capo   ←→ nel testo   ctrl+invio nella barra   ctrl+f cerca   ctrl+spazio segna   ctrl+canc cancella   ↑↓ note   f12 impostazioni   esc indietro   canc esci',
+      'invio salva  shift+invio a capo  ←→ nel testo  ctrl+invio barra  ctrl+f cerca  ctrl+spazio segna  ctrl+canc cancella  ↑↓ note  f12 impostazioni  esc indietro  canc esci',
+      'invio salva  shift+invio a capo  ←→ nel testo  ctrl+invio barra  ctrl+f cerca  ctrl+spazio segna  ctrl+canc cancella  f12 impostazioni  esc indietro  canc esci',
+      'invio salva  shift+invio a capo  ←→ nel testo  ctrl+invio barra  ctrl+f cerca  ctrl+canc cancella  ↑↓ note  f12 impostazioni  esc indietro  canc esci',
+      'invio salva  shift+invio a capo  ←→ nel testo  ctrl+invio barra  ctrl+f cerca  ctrl+canc cancella  esc indietro  canc esci',
+      'invio salva  shift+invio a capo  ←→ nel testo  ctrl+f cerca  ctrl+canc cancella  esc indietro  canc esci',
+      'invio salva  shift+invio a capo  ←→ nel testo  ctrl+f cerca  esc indietro  canc esci',
+      'invio salva  ←→ nel testo  ctrl+f cerca  esc indietro  canc esci',
       // L'ultima tiene f1 e lascia cadere il resto: e' la barra dei terminali
       // stretti, cioe' di chi ha meno posto per essere aiutato dalla barra.
-      'invio salva  ←→ nel testo  f1 istruzioni  esc indietro  canc esci',
+      'invio salva  ←→ nel testo  esc indietro  canc esci',
     ],
   },
 
@@ -983,11 +1189,25 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
       lingua: 'lingua',
       radice: 'cartella di lavoro',
       scorciatoia: 'scorciatoia',
+      titoliAi: 'nomi delle chat con ai',
+      squadra: 'squadra sulla cartella',
       fatto: 'fatto',
     },
     nomiLingua: { it: 'italiano', en: 'English' },
     scegliCartella: 'invio per scriverla',
     consigliata: 'consigliata',
+    acceso: 'acceso',
+    spento: 'spento',
+    // Cosa fanno davvero le voci che spendono token da sole, sulla riga
+    // selezionata: va detto prima di accenderle, non dopo.
+    spiega: {
+      titoliAi: 'una chiamata a haiku li nomina tutti: venti per meno di un centesimo',
+      squadra: 'più istanze di Claude in una cartella smettono di sovrascriversi',
+    },
+    // Le barre dei tasti non nominano piu' l'aiuto — il posto l'hanno preso le
+    // impostazioni — quindi il tasto si dice qui, dove si arriva da ogni schermata.
+    doveSonoLeIstruzioni:
+      'i apre le istruzioni di ogni schermata (f1 dove si scrive testo), barra o non barra',
     // Avviso su "esc esc": e' anche la scorciatoia di Claude, e cb la copre solo
     // se i due Esc arrivano entro la finestra.
     avvisoEscEsc: (ms) => [
@@ -995,60 +1215,81 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
       `entro ${ms / 1000}s. Più lenti, e si apre il suo menu invece dell'albero.`,
       "Anche due interruzioni distinte, se più vicine di così, aprono l'albero.",
     ],
+    // Avviso sulla combinazione di soli modificatori: come si preme, che AltGr
+    // vale quanto Ctrl+Alt (Windows lo manda come Ctrl + Alt destro), e che su
+    // una tastiera italiana resta il tasto di @ e # — cosa da dire prima.
+    avvisoModificatori: [
+      'Si premono e si lasciano senza digitare niente in mezzo.',
+      'Vale anche AltGr: Windows lo manda come Ctrl + Alt destro.',
+      "Resta il tasto di @ e #: l'albero si apre solo se dopo non scrivi nulla.",
+      'Richiede Windows Terminal: altrove i modificatori da soli non arrivano.',
+    ],
     nonEsiste: 'questa cartella non esiste',
     legende: [
-      "↑↓ scegli l'impostazione   ←→ cambia   invio agisce sulla riga   i istruzioni   esc tieni queste",
-      '↑↓ impostazione   ←→ cambia   invio agisce   i istruzioni   esc tieni',
-      '↑↓ ←→ invio  i istruzioni  esc tieni',
-      '↑↓ ←→ invio  i  esc tieni',
+      "↑↓ scegli l'impostazione   ←→ cambia   invio agisce sulla riga   esc tieni queste",
+      '↑↓ impostazione   ←→ cambia   invio agisce   esc tieni',
+      '↑↓ ←→ invio  esc tieni',
+      '↑↓ ←→ invio  esc tieni',
     ],
     legendeTesto: [
-      'scrivi il percorso   ~ e la tua home   invio conferma   f1 istruzioni   esc lascia com era',
-      'scrivi il percorso   invio ok   f1 istruzioni   esc indietro',
-      'invio ok   f1 istruzioni   esc indietro',
-      'invio ok   f1   esc indietro',
+      'scrivi il percorso   ~ e la tua home   invio conferma   esc lascia com era',
+      'scrivi il percorso   invio ok   esc indietro',
+      'invio ok   esc indietro',
+      'invio ok   esc indietro',
     ],
   },
 
   cartelle: {
     legende: [
-      '↑↓ scorri   →← apri/chiudi   spazio apri/chiudi   r cambia modo   invio conferma   i istruzioni   esc indietro   canc esci',
-      '↑↓ scorri  →← apri/chiudi  spazio apri/chiudi  r cambia modo  invio conferma  i istruzioni  esc indietro  canc esci',
-      '↑↓ scorri  →← apri/chiudi  r modo  invio ok  i istruzioni  esc indietro  canc esci',
-      '↑↓ →←  r modo  invio ok  i istruzioni  esc indietro  canc esci',
+      '↑↓ scorri   →← apri/chiudi   spazio apri/chiudi   r cambia modo   invio conferma   f12 impostazioni   + cartella nuova   esc indietro   canc esci',
+      '↑↓ scorri  →← apri/chiudi  spazio apri/chiudi  r cambia modo  invio conferma  f12 impostazioni  + cartella nuova  esc indietro  canc esci',
+      '↑↓ scorri  →← apri/chiudi  r modo  invio ok  f12 impostazioni  + cartella nuova  esc indietro  canc esci',
+      '↑↓ →←  r modo  invio ok  f12 impostazioni  + cartella nuova  esc indietro  canc esci',
       // Ogni lettera singola apre la propria voce: in mezzo ad altri tasti non
       // si colora, perche' li' una lettera sola e' una parola (vedi coloraTasti).
-      '↑↓ →← invio  r modo  i istruzioni  esc indietro  canc esci',
-      '↑↓ →← invio  r modo  i  esc indietro  canc esci',
+      '↑↓ →← invio  r modo  + cartella nuova  esc indietro  canc esci',
+      '↑↓ →← invio  r modo  + cartella nuova  esc indietro  canc esci',
     ],
     // Con almeno un profilo configurato: `m` lo alterna, come `r` fa col modo.
     legendeConProfilo: [
-      '↑↓ scorri   →← apri/chiudi   r cambia modo   m profilo   invio conferma   i istruzioni   esc indietro   canc esci',
-      '↑↓ scorri  →← apri/chiudi  r cambia modo  m profilo  invio conferma  i istruzioni  esc indietro  canc esci',
-      '↑↓ scorri  →← apri/chiudi  r modo  m profilo  invio ok  i istruzioni  esc indietro  canc esci',
-      '↑↓ →←  r modo  m profilo  invio ok  i istruzioni  esc indietro  canc esci',
-      '↑↓ →← invio  r modo  m profilo  i istruzioni  esc indietro  canc esci',
-      '↑↓ →← invio  r modo  m profilo  i  esc indietro  canc esci',
+      '↑↓ scorri   →← apri/chiudi   r cambia modo   m profilo   invio conferma   f12 impostazioni   + cartella nuova   esc indietro   canc esci',
+      '↑↓ scorri  →← apri/chiudi  r cambia modo  m profilo  invio conferma  f12 impostazioni  + cartella nuova  esc indietro  canc esci',
+      '↑↓ scorri  →← apri/chiudi  r modo  m profilo  invio ok  f12 impostazioni  + cartella nuova  esc indietro  canc esci',
+      '↑↓ →←  r modo  m profilo  invio ok  f12 impostazioni  + cartella nuova  esc indietro  canc esci',
+      '↑↓ →← invio  r modo  m profilo  + cartella nuova  esc indietro  canc esci',
+      '↑↓ →← invio  r modo  m profilo  + cartella nuova  esc indietro  canc esci',
     ],
     titolo: '  Cartella di lavoro per Claude',
     modoRipresa: 'ripresa della conversazione (-r)',
     modoNormale: 'avvio normale',
     conProfilo: (nome) => `profilo: ${nome}`,
+    // Cartella nuova: si scrive il nome in un campo sotto l'albero, dentro alla
+    // cartella scelta. Il nome del genitore si dice, o non si saprebbe dove
+    // finisce quella che stai creando.
+    nuovaIn: (cartella) => `cartella nuova in ${cartella}: `,
+    nuovaLegende: [
+      'scrivi il nome   invio crea   f12 impostazioni   esc lascia perdere',
+      'scrivi il nome   invio crea   esc lascia perdere',
+      'invio crea   esc lascia perdere',
+    ],
+    // Il nome non va bene: si dice **perche'**, invece di non fare niente.
+    nomeNonValido: 'nel nome non ci vanno  \\ / : * ? " < > |  né . o ..',
+    nuovaNonCreata: (motivo) => `non riesco a crearla: ${motivo}`,
   },
 
   conversazioni: {
     legende: [
       [
-        "↑↓ scegli la conversazione   invio entra nell'albero   i istruzioni   esc indietro   canc esci",
-        "↑↓ conversazione  invio entra nell'albero  i istruzioni  esc indietro  canc esci",
-        '↑↓ conversazione  invio albero  i istruzioni  esc indietro  canc esci',
-        '↑↓ conversazione  invio albero  i  esc indietro  canc esci',
+        "↑↓ scegli la conversazione   invio entra nell'albero   f12 impostazioni   esc indietro   canc esci",
+        "↑↓ conversazione  invio entra nell'albero  f12 impostazioni  esc indietro  canc esci",
+        '↑↓ conversazione  invio albero  f12 impostazioni  esc indietro  canc esci',
+        '↑↓ conversazione  invio albero  esc indietro  canc esci',
       ],
       [
-        '←→↑↓ wasd scegli il punto, fra i prompt e i rami   invio riparti da qui   i istruzioni   esc indietro   canc esci',
-        '←→↑↓ wasd scegli il punto  invio riparti  i istruzioni  esc indietro  canc esci',
-        '←→↑↓ scegli il punto  invio riparti  i istruzioni  esc indietro  canc esci',
-        '←→↑↓ il punto  invio riparti  i  esc indietro  canc esci',
+        '←→↑↓ wasd scegli il punto, fra i prompt e i rami   invio riparti da qui   f12 impostazioni   esc indietro   canc esci',
+        '←→↑↓ wasd scegli il punto  invio riparti  f12 impostazioni  esc indietro  canc esci',
+        '←→↑↓ scegli il punto  invio riparti  f12 impostazioni  esc indietro  canc esci',
+        '←→↑↓ il punto  invio riparti  esc indietro  canc esci',
       ],
     ],
     quante: (n) => (n === 1 ? '1 conversazione' : `${n} conversazioni`),
@@ -1066,20 +1307,21 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
     invioPerTornare: 'invio per tornare a Claude',
     // Da un avviso non si risale da nessuna parte: dietro c'e' Claude, e i due
     // tasti fanno la stessa cosa. Si scrivono quindi insieme, come nell'albero.
-    tastiAvviso: 'c scegli cartella e conversazione   i istruzioni   esc/canc esci',
+    tastiAvviso:
+      'r scegli cartella e conversazione   f12 impostazioni   esc/canc esci',
     // Le stesse voci della barra dell'albero: queste schermate lo sostituiscono,
     // quindi devono accettarne i tasti.
     tastiAvvisoCompleta:
-      'c altra conv.   m profilo   p coda   n note   i istruzioni   esc/canc esci',
+      'r altra conv.   m profilo   p coda   n note   f12 impostazioni   esc/canc esci',
     senzaTranscript: (scorciatoia, sessione) => [
       'Questa conversazione non ha ancora un transcript su disco.',
       '',
       'Claude lo scrive al primo scambio: manda un prompt, attendi la',
       `risposta, poi ripremi ${scorciatoia}.`,
       '',
-      'Oppure riparti da un altro punto: c apre il navigatore delle',
-      'cartelle, dove "r" alterna la ripresa di una conversazione e l\'avvio',
-      'di una nuova.',
+      'Oppure riparti da un altro punto: r apre il navigatore delle',
+      'cartelle, dove lo stesso tasto alterna la ripresa di una conversazione',
+      "e l'avvio di una nuova.",
       '',
       'm sceglie il profilo con cui far girare Claude — qui è il momento',
       'migliore, perché non c\'è ancora una conversazione da portarsi dietro.',
@@ -1135,6 +1377,55 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
     scorciatoiaIgnota: (testo) => `scorciatoia non riconosciuta: ${testo}`,
   },
 
+  // src/lavori.js, hooks/cb-hook.mjs — la squadra: piu' istanze di
+  // Claude sulla stessa cartella. Questi testi non li legge l'utente, li legge
+  // **Claude**: finiscono nel suo contesto, quindi sono istruzioni operative e
+  // non prosa. Corti, perche' ogni riga e' contesto speso in ogni istanza.
+  squadra: {
+    // Cio' che un'istanza sa della squadra. Arriva una volta, all'ingresso, e
+    // **anche entrando da soli**: spiega un rifiuto prima che arrivi.
+    presentazione: (nome, altre) =>
+      [
+        `[cb] Sei l'istanza ${nome} in questa cartella. La copia di lavoro è una sola, e condivisa.`,
+        altre
+          ? `Adesso qui lavorano anche: ${altre}.`
+          : "Per ora sei l'unica; altre possono aggiungersi in qualsiasi momento.",
+        'Un file che modifichi resta riservato a te fino a fine turno. Se una',
+        "modifica ti viene negata, un'altra istanza lo sta scrivendo adesso:",
+        'lavora su altro e torna a quel file dopo, non riprovare in cerchio.',
+      ].join('\n'),
+    // Il rifiuto. Lo legge Claude nel momento in cui gli viene negato l'Edit,
+    // quindi dice **chi**, **da quanto**, e cosa fare invece.
+    negato: (file, chi, secondi) =>
+      `[cb] ${file} lo sta scrivendo l'istanza ${chi} (${secondi}s fa). ` +
+      'Il suo turno non è finito. Lavora su un altro file e torna a questo dopo. ' +
+      'Riprovare subito fallirà allo stesso modo.',
+  },
+
+  // src/squadra.js — la schermata della squadra. Questa la legge l'utente, non
+  // Claude: e' l'unica parte della funzione che parla a un umano.
+  squadraSchermo: {
+    titolo: 'la squadra su questa cartella',
+    sottotitolo: 'chi altro sta lavorando qui, e cosa ha in mano',
+    nessuna: 'nessun altro sta lavorando in questa cartella',
+    nienteInMano: 'ferma',
+    quantiFile: (n) => (n === 1 ? '1 file' : `${n} file`),
+    // Cosa sta facendo un'istanza. Due righe diverse perche' sono due cose
+    // diverse: una presa e' un file **bloccato adesso**, l'ultimo toccato e' solo
+    // dove stava lavorando. Senza la seconda la schermata era quasi sempre vuota —
+    // le prese si mollano a fine turno, e si guarda fra un turno e l'altro.
+    staScrivendo: (file) => `sta scrivendo ${file}`,
+    ultimiFile: (file) => `era su ${file}`,
+    vista: (quando) => `vista ${quando} fa`,
+    inMano: 'i file presi in questo momento',
+    legende: [
+      '↑↓ scegli un file   x liberalo   i istruzioni   f12 impostazioni   esc indietro   canc esci',
+      '↑↓ file   x libera   i istruzioni   f12 impostazioni   esc indietro   canc esci',
+      '↑↓   x libera   i istruzioni   esc indietro   canc esci',
+      '↑↓  x libera  esc indietro  canc esci',
+    ],
+  },
+
   // src/istruzioni.js — una pagina per schermata. Le righe rientrate di due
   // spazi sono voci di tasti e si colorano da se': `coloraTasti` riconosce la
   // testa di ogni voce e si ferma alla prima parola che non e' un tasto, quindi
@@ -1159,11 +1450,14 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
         '  ←→↑↓ wasd  scegli il punto: destra e sinistra fra i prompt, su e giù',
         '  fra i rami',
         '  invio  apre il menu di cosa riportare indietro',
-        '  c  cambia cartella e conversazione',
+        '  c  copia negli appunti il prompt scelto',
+        '  r  cambia cartella e conversazione, o comincia da zero',
         '  m  rilancia Claude con un altro profilo di variabili',
         '  p  la coda dei prompt',
         '  n  le note di questa cartella',
+        '  l  chi altro sta lavorando in questa cartella',
         '  i/f1  queste istruzioni',
+        '  f12  le impostazioni, da qui e da ogni altra schermata',
         '  esc/canc  torna a Claude',
         '',
         'Da sapere',
@@ -1174,6 +1468,8 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
         'di ricaricare una conversazione in un processo vivo.',
         "L'albero si scorre solo con le frecce: finché una schermata di cb è a",
         'video il mouse resta libero di selezionare e copiare.',
+        'Con «c» si copia il prompt intero, a capo compresi: più di quanto ne',
+        'prenda il mouse da un riquadro che ne mostra tre righe.',
       ],
     },
 
@@ -1192,6 +1488,7 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
         '  r  ricorda questa scelta per le prossime volte',
         '  invio  conferma e riparte',
         '  i/f1  queste istruzioni',
+        '  f12  le impostazioni',
         '  esc  torna all\'albero',
         '  canc  esce da tutto',
         '',
@@ -1218,6 +1515,7 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
         '  ↑↓  scegli il profilo',
         '  invio  rilancia Claude con quello',
         '  i/f1  queste istruzioni',
+        '  f12  le impostazioni',
         '  esc  torna indietro',
         '  canc  esce da tutto',
         '',
@@ -1241,7 +1539,9 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
         '  m  rilancia Claude con un altro profilo di variabili',
         '  p  la coda dei prompt',
         '  n  le note di questa cartella',
+        '  l  chi altro sta lavorando in questa cartella',
         '  i/f1  queste istruzioni',
+        '  f12  le impostazioni',
         '  esc/canc  torna a Claude',
         '',
         'Da sapere',
@@ -1266,8 +1566,12 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
         '  spazio  apre e chiude, come le frecce',
         '  r  alterna la ripresa di una conversazione e l\'avvio da zero',
         '  m  sceglie il profilo con cui far girare Claude',
+        '  +  crea una cartella dentro quella scelta: si scrive il nome e invio',
+        '  la fa. Creata, il cursore ci va sopra — ma non è ancora scelta:',
+        '  per quello serve invio.',
         '  invio  conferma la cartella',
         '  i/f1  queste istruzioni',
+        '  f12  le impostazioni',
         '  esc  torna indietro',
         '  canc  esce da tutto',
         '',
@@ -1292,6 +1596,7 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
         '  ↑↓  scegli la conversazione',
         "  invio  entra nell'albero, e lì scegli il punto da cui ripartire",
         '  i/f1  queste istruzioni',
+        '  f12  le impostazioni',
         '  esc  torna alle cartelle',
         '  canc  esce da tutto',
         '',
@@ -1323,6 +1628,7 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
         '  ctrl+x  salta: scavalca quel prompt soltanto',
         '  ctrl+canc  toglie il prompt scelto',
         '  f1  queste istruzioni',
+        '  f12  le impostazioni',
         '  esc  torna indietro',
         '  canc  esce da tutto',
         '',
@@ -1348,6 +1654,32 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
       ],
     },
 
+    squadra: {
+      titolo: 'la squadra su questa cartella',
+      righe: [
+        'In questa cartella possono lavorare piu istanze di Claude insieme.',
+        'La copia di lavoro e una sola, quindi cb impedisce che si sovrascrivano:',
+        'un file che una sta scrivendo resta riservato a lei fino a fine turno, e',
+        'alle altre viene negato con un motivo che dice chi ce lha.',
+        '',
+        'Tasti',
+        '  ↑↓  scegli uno dei file presi',
+        '  x  liberalo, chiunque ce labbia',
+        '  i/f1  queste istruzioni',
+        '  f12  le impostazioni',
+        '  esc  indietro',
+        '  canc  esce da tutto',
+        '',
+        'Da sapere',
+        'Liberare un file non distrugge niente: torna prendibile, e la prima',
+        'istanza che ci scrive lo riprende. Serve quando un rifiuto e sbagliato.',
+        'Le istanze che smettono di rispondere escono da sole, e con loro i loro',
+        'file: non ce niente da ripulire a mano.',
+        'Passano da qui solo Edit e Write. Un comando di shell che scrive un file',
+        '— sed -i, una redirezione, uno script di build — non viene fermato.',
+        'La squadra e spenta se non la accendi, dalle impostazioni (f12).',
+      ],
+    },
     note: {
       titolo: 'le note della cartella',
       righe: [
@@ -1357,27 +1689,30 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
         'finita.',
         '',
         'Tasti',
-        '  scrivi  il titolo, poi il corpo',
-        '  invio  dal titolo scende al corpo, dal corpo salva la nota',
-        '  shift+invio  va a capo dentro il corpo',
-        '  ←→  muovono il cursore dentro al campo che stai scrivendo',
+        '  scrivi  la nota',
+        '  invio  la salva e apre la prossima',
+        '  shift+invio  va a capo dentro la nota',
+        '  ←→  muovono il cursore dentro al testo',
         '  ctrl+invio  mette la nota nella barra di Claude, senza mandarla',
         '  ctrl+f  cerca fra le note',
         '  ctrl+spazio  segna la nota scelta',
         '  ctrl+canc  cancella quelle segnate',
         '  ↑↓  scegli una nota',
         '  f1  queste istruzioni',
+        '  f12  le impostazioni',
         '  esc  torna indietro',
         '  canc  esce da tutto',
         '',
         'Da sapere',
-        'Il cursore parte sempre dal titolo: dal titolo si scende al corpo, dal',
-        'corpo non si risale, e partendo dal corpo il titolo di una nota vecchia',
-        'sarebbe impossibile da correggere.',
+        'Una nota è un testo e basta. Aveva anche un titolo, e voleva dire',
+        'scrivere due volte la stessa cosa: le note sono di una riga, quasi',
+        'sempre. Quelle vecchie che il titolo ce lo avevano lo tengono come',
+        'prima riga.',
+        'Una nota svuotata sparisce: è così che si cancella.',
         'Con ctrl+invio il testo arriva nella barra pronto da correggere o da',
         'completare, e lo mandi tu: la coda manda, le note consegnano.',
-        'Quello che incolli è una nota sola, a capo compresi, e resta nel campo',
-        'in cui stai scrivendo. Nel titolo, che è una riga, diventano spazi.',
+        "Quello che incolli è una nota sola, a capo compresi: non si spezza in",
+        'due in un punto che non hai scelto tu.',
         'Le istruzioni sono su f1 e non su i per la stessa ragione della coda:',
         'qui la i è una lettera.',
       ],
@@ -1386,8 +1721,8 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
     configura: {
       titolo: 'le impostazioni',
       righe: [
-        'Le tre cose che conviene scegliere una volta sola. Si torna qui con',
-        'cb --impostazioni.',
+        'Le cose che conviene scegliere una volta sola. Si torna qui con f12, da',
+        'qualunque schermata, o con cb --impostazioni.',
         '',
         'Tasti',
         "  ↑↓  scegli l'impostazione",
@@ -1405,7 +1740,9 @@ La scorciatoia si fissa una volta per tutte con CB_TASTO, la lingua con CB_LINGU
         'Con «esc esc» la scorciatoia è anche il ripristino di Claude: cb la',
         'copre solo se i due Esc arrivano abbastanza vicini.',
         'Cambiando lingua cb si rilancia una volta, o la prima sessione',
-        "resterebbe metà in una lingua e metà nell'altra.",
+        "resterebbe metà in una lingua e metà nell'altra. Aperte con f12 da",
+        'dentro una sessione non c\'è rilancio: la lingua nuova vale dalla volta',
+        'dopo.',
       ],
     },
   },

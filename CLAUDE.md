@@ -36,8 +36,9 @@ Sasha, singolo sviluppatore.
 | `src/impostazioni.js` | Lettura/scrittura di `~/.claude/cb/impostazioni.json`, precedenza dei valori |
 | `src/profili.js` | Insiemi di variabili d'ambiente con un nome: rilancia Claude altrove senza uscire dalla conversazione |
 | `src/coda.js` | La coda dei prompt: si scrivono mentre Claude lavora, ne parte uno per turno |
-| `src/limiti.js` | I limiti d'uso letti dal file della statusline: soglia e istante del reset |
+| `src/limiti.js` | I limiti d'uso letti dal file della statusline: soglia della sospensione |
 | `src/note.js` | Le note della cartella di lavoro: le stesse in ogni sessione aperta lì dentro |
+| `src/appunti.js` | Copiare un testo negli appunti: un comando per sistema, niente dipendenze |
 | `src/campo.js` | Il cursore dentro un campo di testo: inserire, cancellare, muoversi, la finestra visibile |
 | `src/istruzioni.js` | La pagina di istruzioni di ogni schermata (`i`, `f1`), e la sua sovrapposizione |
 | `src/pulizia.js` | I tre accumuli che non scadono: `cb prune` a mano, e la pulizia automatica |
@@ -162,13 +163,31 @@ cartella, pubblicazione su GitHub, diagnosi): **`docs/procedure.md`**.
   fuori, quindi senza questi due metodi le prove non potrebbero verificare **in che ordine**
   vengono aperti — ed è l'ordine, non il singolo selettore, a dire se il ritorno indietro
   esiste. Stessa ragione di `creaProcesso`.
-- **`c` e `p` portano tutt'e due al navigatore delle cartelle**, e da lì `r` alterna ripresa e
-  avvio normale: è così che si comincia una conversazione nuova senza uscire da Claude. Prima
-  `c` saltava dritto all'elenco delle conversazioni, che offre «parti da zero» **solo in una
-  cartella vuota** (`conversazioni.js:488`) — quindi con conversazioni passate presenti non
+- **`r` porta al navigatore delle cartelle**, e da lì lo stesso `r` alterna ripresa e avvio
+  normale: è così che si comincia una conversazione nuova senza uscire da Claude. È un tasto
+  solo perché è una domanda sola — da dove riparti — posta un passo più avanti; il comando che
+  la lettera produce resta uno (`'modo'`), e ogni schermata lo legge a modo suo (`navigazioneDa`).
+  Il tasto saltava dritto all'elenco delle conversazioni, che offre «parti da zero» **solo in
+  una cartella vuota** (`conversazioni.js:488`) — quindi con conversazioni passate presenti non
   c'era alcun modo di cominciarne una. La schermata mostrata quando manca il transcript
   accetta gli stessi tasti: prima del primo prompt era un vicolo cieco, proprio nel momento in
   cui l'albero non c'è.
+- **`c` copia il prompt scelto, e la lettera vale più della schermata che apriva.** Guardando un
+  prompt la cosa che si vuole fare è copiarlo, quindi `c` è quello e il navigatore è passato a
+  `r`. Si copia `nodo.testo` e **mai** `testoLeggibile`, che schiaccia gli a capo per stare in
+  una riga: un prompt copiato senza i suoi a capo non è più quel prompt. La copia passa da
+  `this.copiaNegliAppunti` e non dall'import diretto — stessa ragione di `apriCartelle`: senza
+  quel metodo l'unico modo di provarla sarebbe scrivere davvero negli appunti di chi esegue le
+  prove. Il comando è per sistema (`src/appunti.js`), e su Windows è PowerShell e non
+  `clip.exe`, che legge lo stdin con la codepage della console e storpia gli accenti.
+- **Un tasto che non muove niente a schermo è indistinguibile da un tasto rotto.** `c` non cambia
+  né conversazione né processo, quindi la conferma è tutto quello che si vede: la nota
+  («copiato», o il fallimento) sta **dentro** la riga di separazione in fondo (`fascia` in
+  `vista.js`), non su una riga sua — una riga che compare e sparisce sposterebbe di uno tutto il
+  disegno sopra, e a schermo si vedrebbe la pagina sobbalzare invece della nota. Si spegne da
+  sola dopo `DURATA_NOTA`, e lo spegnimento ridisegna **solo se la nota è ancora la sua**: nel
+  frattempo si può essere usciti dall'albero, e un ridisegno fuori tempo scriverebbe l'albero
+  sopra la schermata che c'è adesso.
 - **Seguire «il transcript più recente della cartella» e basta è sbagliato.** Nella cartella
   convivono i file della stessa famiglia — dopo un fork quello di partenza sta lì accanto — e
   due scritture possono cadere nello stesso millisecondo: la scelta diventa una monetina e cb
@@ -428,32 +447,31 @@ cartella, pubblicazione su GitHub, diagnosi): **`docs/procedure.md`**.
   scatta. La percentuale è l'unico segnale — cb non legge lo schermo, e nel transcript i limiti
   non ci sono.
 - **La sospensione non finisce da sola al reset.** `codaSospesa` resta vero finché qualcuno
-  chiama `riattivaCoda`: la finestra nuova è dell'utente, e la coda non se la prende. I due
-  punti che riattivano sono in alternativa — il prompt automatico del reset se è acceso, oppure
-  il primo invio dell'utente **a finestra già ripartita** (prima del reset non riattiva niente,
-  o la coda tornerebbe a sospendersi al controllo dopo).
-- **Il prompt automatico al reset è spento se non lo si accende** (`promptAlReset`,
-  `CB_PROMPT_RESET`). Manda un prompt da solo e quel prompt costa token: una cosa che spende per
-  conto dell'utente si chiede, non si eredita da un aggiornamento. Dall'ambiente arrivano
-  stringhe, e `'0'` e `'false'` sono stringhe vere: vanno riconosciute a mano o passerebbero per
-  «acceso». Si ricontrolla **anche allo scatto**, non solo quando si arma: la sveglia dorme per
-  ore e in quelle ore l'impostazione può essere cambiata.
-- **Il testo del prompt del reset ha due casi, non tre.** «Ignoralo se è arrivato mentre
-  rispondevi» è ridondante: un prompt scritto mentre Claude lavora viene accodato dal CLI, quindi
-  quando lo legge la risposta è finita. E si chiede `reply with exactly: OK` invece di «non fare
-  niente»: un modello non può non rispondere, e chiedergli di stare zitto produce comunque un
-  turno di lunghezza imprevedibile.
+  chiama `riattivaCoda`: la finestra nuova è dell'utente, e la coda non se la prende. La
+  riattivano il primo invio dell'utente **a finestra già ripartita** (prima del reset non
+  riattiva niente, o la coda tornerebbe a sospendersi al controllo dopo), un cambio di account
+  o team, e ogni processo nuovo.
+- **cb non manda mai prompt da solo.** C'erano due prompt automatici — al reset della finestra
+  e al cambio di account o team — e sono stati tolti: una cosa che spende token per conto
+  dell'utente non deve esistere in cb, nemmeno spenta dietro un interruttore. L'unico testo che
+  parte senza che tu prema invio è quello che hai scritto tu nella coda.
+- **Le istanze della squadra non si parlano.** C'era una chat fra loro — `src/chat.js`, il
+  comando `cb chat`, un hook `PostToolUse` che annunciava ogni scrittura e consegnava la posta
+  nel contesto — ed è stata tolta insieme al protocollo che l'ingresso insegnava. Della squadra
+  resta la parte che non passa dal modello: **le prese sui file** (`src/lavori.js`), il rifiuto
+  con il nome di chi tiene il file, e la schermata `l` per guardarle. Chi ha toccato cosa non si
+  legge più da un registro di messaggi: lo annota `rilasciaTurno` sull'istanza (`recenti`), che è
+  l'unico punto da cui passano tutti i file mollati a fine turno.
 - **L'invio si riconosce con `contieneInvio`, non da un byte.** In win32-input-mode arriva come
   evento con `vk` 13, e i rilasci (`Kd=0`) non contano o un invio ne produrrebbe due. Gli a capo
   dentro un blocco incollato non sono invii: chi incolla un prompt su due righe non ha mandato
   niente.
-- **L'attesa del reset ha un tetto di sei ore.** `setTimeout` oltre 2^31-1 ms scatta *subito*,
-  perché il numero va in overflow e diventa negativo: un epoch sbagliato di anni nel file
-  trasformerebbe l'attesa in una sveglia immediata, cioè l'esatto contrario. La sveglia è
-  `unref`: restare vivi per un timer, con Claude chiuso, sarebbe solo un processo che non muore.
-- **La sveglia del reset si arma a ogni processo nuovo**, non una volta per sessione: un cambio
-  ramo ricrea il processo, e un timer agganciato a quello vecchio scriverebbe in un pty morto.
-  Ogni sessione aperta con cb ha la sua e scatta per conto proprio — sono conversazioni diverse.
+- **Il cambio di account o team si vede dal file, non dallo schermo.** Con `/login` il processo
+  non riparte, quindi l'unico modo di accorgersene è `~/.claude.json`, campo `oauthAccount`
+  (`src/account.js`), riletto ogni cinque secondi e confrontato **per uuid**: quel file lo
+  riscrive Claude di continuo per cose che non c'entrano. Serve alla coda — i token del nuovo
+  account ci sono — e a `limitiDiQuestoAccount`, che da lì in poi tratta come non saputi i
+  limiti scritti prima del cambio.
 - **La coda ha due strade di consegna, e dentro cb vince il pty.** L'hook `Stop` può solo
   rispondere `{"decision":"block","reason":<testo>}`: Claude non si ferma e riceve il testo,
   ma **come motivo del blocco**, non come record `user` — nel transcript non c'è un prompt,

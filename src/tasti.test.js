@@ -8,9 +8,11 @@ import {
   azioniNavigazione,
   azioniCoda,
   azioniNote,
+  azioniTesto,
   VK_ESCAPE,
   MODI_MOUSE,
   SPEGNI_MODI_INPUT,
+  senzaKitty,
 } from './tasti.js';
 
 const ESC = 0x1b;
@@ -347,6 +349,29 @@ function testTastiFunzione() {
   assert.deepEqual(azioniTastiera(testo(`${esc}OQ`)), [], 'nemmeno in ANSI');
 }
 
+// F12 apre le impostazioni da **ogni** schermata, e ogni schermata ha il suo
+// decodificatore: e' l'unico modo di accorgersi se ne restasse uno indietro —
+// da fuori sarebbe una schermata in cui il tasto annunciato in legenda non fa
+// niente. Un tasto funzione e non una lettera perche' vale anche dove si scrive
+// testo, dove le lettere sono lettere.
+function testF12ApreLeImpostazioniOvunque() {
+  const F12_WIN32 = win32(0x7b, 0, 1);
+  const F12_ANSI = testo(`${esc}[24~`);
+
+  for (const dati of [F12_WIN32, F12_ANSI]) {
+    assert.deepEqual(azioniTastiera(dati), [{ tipo: 'impostazioni' }], 'nel menu e nei profili');
+    assert.deepEqual(azioniNavigazione(dati), ['impostazioni'], 'nell albero e nei selettori');
+    assert.deepEqual(azioniCoda(dati), [{ tipo: 'impostazioni' }], 'nella coda');
+    assert.deepEqual(azioniNote(dati), [{ tipo: 'impostazioni' }], 'nelle note');
+    assert.deepEqual(azioniTesto(dati), [{ tipo: 'impostazioni' }], 'e nel campo del percorso');
+  }
+
+  // Il rilascio non e' una pressione: senza questo, un F12 aprirebbe due volte.
+  assert.deepEqual(azioniNavigazione(win32(0x7b, 0, 0)), [], 'il rilascio non apre niente');
+  // F11 e' un altro tasto: lo intercetta il terminale per lo schermo intero.
+  assert.deepEqual(azioniNavigazione(testo(`${esc}[23~`)), [], 'F11 non e F12');
+}
+
 function testAzioniWasd() {
   // Le lettere valgono come le frecce: w su, s giu, a sinistra, d destra.
   assert.deepEqual(azioniTastiera(testo('wasd')), [
@@ -465,6 +490,16 @@ function testIncollaRiconosciutoNelleDueForme() {
   assert.deepEqual(azioniTastiera(testo('12\n34')), [], 'e nel menu del ripristino');
 }
 
+function testSenzaKittyTogliSoloLaRichiesta() {
+  // Claude chiede kitty (ESC[>5u); Windows Terminal 1.25 la onora e da li' i
+  // modificatori premuti da soli non arrivano piu': ctrl+altgr muore. La
+  // richiesta va tolta, tutto il resto deve passare intatto.
+  const uscita = `a${esc}[>5u${esc}[=1;1ub${esc}[?9001h${esc}[<u${esc}[?u${esc}[5Cc`;
+  assert.equal(senzaKitty(uscita), `ab${esc}[?9001h${esc}[<u${esc}[?u${esc}[5Cc`);
+  assert.equal(senzaKitty(`x${esc}[>u`), 'x');
+  assert.equal(senzaKitty('niente da togliere'), 'niente da togliere');
+}
+
 function testSpegneOgniModoDiInput() {
   // Un modo dimenticato qui e' una shell inutilizzabile dopo un'uscita anomala:
   // il terminale continua a mandare le sue sequenze e PowerShell le stampa.
@@ -531,6 +566,7 @@ const prove = [
   testAzioniDelleNote,
   testAzioniFrecce,
   testTastiFunzione,
+  testF12ApreLeImpostazioniOvunque,
   testAzioniWasd,
   testAzioniByteGrezzi,
   testIncollaRiconosciutoNelleDueForme,

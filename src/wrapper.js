@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, statSync } from 'node:fs';
+import fs, { appendFileSync, mkdirSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import pty from 'node-pty';
@@ -11,6 +11,7 @@ import {
   sessioneDaPercorso,
 } from './percorsi.js';
 import { leggiTranscript, unisciAlberi } from './transcript.js';
+import { leggiAccount, cambiatoAccount, percorsoConfigClaude } from './account.js';
 import { testoLeggibile } from './albero.js';
 import {
   componiVista,
@@ -27,30 +28,38 @@ import { attivaRamoDi, fineDelTurno } from './attiva.js';
 import { ripristinaA, riassumiRipristino } from './codice.js';
 import { ripiegoDaiCommit } from './commit.js';
 import { senzaTitolo, sequenzaTitolo } from './titolo.js';
-import { impostazione, salvaImpostazione, percorsoImpostazioni } from './impostazioni.js';
+import {
+  impostazione,
+  impostazioneAccesa,
+  salvaImpostazione,
+  percorsoImpostazioni,
+} from './impostazioni.js';
 import { T } from './lingua.js';
 import { creaSessioneTroncata } from './ramo.js';
 import { trasferisci, leggiCoda, togli, indiceProssimo } from './coda.js';
-import {
-  leggiLimiti,
-  limiteEsaurito,
-  attesaFinoAlReset,
-  oraReset,
-  promptAlResetAttivo,
-} from './limiti.js';
+import { batti, rilasciaTurno } from './lavori.js';
+import { leggiLimiti, limiteEsaurito, istanteScrittura } from './limiti.js';
 import { leggiProfili, elencoProfili, ambienteConProfilo } from './profili.js';
+import { copiaNegliAppunti } from './appunti.js';
+import { salvaNota } from './note.js';
+import { ombraIniziale, aggiornaOmbra } from './ombra.js';
 import {
   tokenizza,
   contaInTesta,
   analizzaScorciatoia,
   soloRilasci,
+  statoModificatoriIniziale,
+  modificatoriScattano,
   contieneInvio,
+  contieneTesto,
   azioniTastiera,
   azioniNavigazione,
   ATTESA_DOPPIO_ESC,
   FINESTRA_SCORCIATOIA,
   MODI_MOUSE,
   SPEGNI_MODI_INPUT,
+  senzaKitty,
+  VK_F5,
 } from './tasti.js';
 
 // Sequenze ANSI usate dall'overlay. Nominate perche' scritte come caratteri di
@@ -60,7 +69,7 @@ const MOSTRA_CURSORE = '[?25h';
 
 // Schermo alternativo: la pagina di cb va su un buffer suo, come fanno gia' i
 // selettori (cartelle, conversazioni, coda, note). Senza, la rotella scorreva lo
-// storico del terminale e sopra la schermata di cb ricompariva la chat di
+// storico del terminale e sopra la schermata di cb ricompariva la conversazione di
 // Claude, come se fossero due pezzi della stessa pagina. Il buffer alternativo
 // non ha storico: non c'e' niente da scorrere, e all'uscita il terminale torna
 // esattamente com'era.
@@ -123,30 +132,38 @@ const QUIETE_AVVIO = 600;
 // barra di input, si sta decidendo se una risposta e' finita — e un prompt
 // mandato a meta' di un ragionamento lo interromperebbe.
 const QUIETE_CODA = 1500;
+
+// Ogni quanto cb dice «questa istanza c'e' ancora» alla squadra.
+//
+// Due minuti contro un'ora di scadenza: largo trenta volte, cosi' un battito
+// perso — disco occupato, macchina in sospensione — non fa sparire nessuno.
+const BATTITO_SQUADRA = 2 * 60 * 1000;
 const ATTESA_MASSIMA_AVVIO = 8000;
 
-// Il prompt che parte all'ora in cui la finestra dei token riparte.
+// Ogni quanto si rilegge il file dove Claude scrive account e team. Cinque
+// secondi: un cambio di team e' una cosa che si fa a mano, e accorgersene qualche
+// secondo dopo non cambia niente — mentre guardare piu' spesso vorrebbe dire
+// leggere un file per tutta la sessione senza motivo. Dall'ambiente si accorcia,
+// che serve alle prove: aspettare cinque secondi vere le renderebbe lente.
 //
-// Va scritto stretto perche' arriva **sempre**, anche quando non c'era niente da
-// riprendere: e' quello il caso da rendere economico. Tre scelte deliberate:
-//
-// - **due casi, non tre.** «Se e' arrivato mentre rispondevi, ignoralo» non serve:
-//   un prompt scritto mentre Claude lavora viene accodato dal CLI, quindi quando
-//   lo legge la risposta e' finita — cioe' ricade nel secondo caso da solo.
-// - **«rispondi OK» e non «non fare niente».** Un modello non puo' non rispondere:
-//   chiedergli di stare zitto produce comunque un turno, ma di lunghezza
-//   imprevedibile («Capito, resto in attesa...»). Una risposta fissata e' un token.
-// - **in inglese**, anche a interfaccia italiana: e' la lingua in cui il modello
-//   e' meno ambiguo, e qui l'ambiguita' si paga in token.
-const PROMPT_RESET =
-  '[automatic] The usage window just reset. '
-  + 'If your previous reply was cut off, continue it from where it stopped. '
-  + 'If it was complete, reply with exactly: OK';
+// Si legge **a ogni chiamata** e non all'import: una costante risolta all'import
+// ignora una variabile impostata dopo, ed e' il modo in cui una prova finisce per
+// misurare il valore di produzione credendo di averlo cambiato.
+const intervalloAccount = () => Number(process.env.CB_INTERVALLO_ACCOUNT) || 5000;
 
-// Quanto si aspetta prima di riguardare i limiti, quando ancora non si sanno.
-// Al primo avvio il file della statusline spesso non c'e': si riprova invece di
-// rinunciare per sempre.
-const RIPROVA_RESET = 5 * 60 * 1000;
+// Quanto passa fra il testo del prompt e l'invio che lo manda. Serve perche' il
+// CLI riconosce un blocco arrivato in un colpo solo come un incolla, e un `\r`
+// dentro quel blocco vale come a capo, non come Invio: il prompt resta scritto
+// nella barra. Un decimo di secondo non si vede, e basta a farne due eventi.
+const RITARDO_INVIO = 120;
+
+// Quanto resta a video la nota in fondo all'albero («copiato»).
+//
+// Abbastanza da leggerla senza fissarla, poco da non sembrare un'etichetta: una
+// nota che non se ne va piu' smette di dire «adesso e' successo» e diventa parte
+// del disegno. Se nel frattempo si preme un tasto sparisce prima, perche' il
+// ciclo ridisegna: e' giusto — il messaggio riguardava il tasto di prima.
+const DURATA_NOTA = 1500;
 
 // Millisecondi di calma prima di ridisegnare l'overlay dopo un ridimensionamento.
 // Trascinando il bordo della finestra gli eventi arrivano a decine al secondo:
@@ -198,7 +215,7 @@ export function senzaRipresa(argomenti) {
 }
 
 // Traduce un comando di azioniNavigazione in un'azione dell'overlay.
-// I tasti che qui non hanno senso ("r", spazio) diventano null e vengono
+// I tasti che qui non hanno senso (lo spazio) diventano null e vengono
 // scartati: l'overlay non deve reagire a un tasto che non gli appartiene.
 // comando: stringa prodotta da azioniNavigazione
 // ritorna: azione di navigazione, o null se quel tasto non naviga
@@ -211,11 +228,21 @@ function navigazioneDa(comando) {
   // Senza questa riga Canc veniva scartato da `.filter(Boolean)` e l'albero non
   // rispondeva affatto: il tasto arrivava fin qui e moriva in silenzio.
   if (comando === 'esci') return { tipo: 'esci' };
-  if (comando === 'conversazione') return { tipo: 'conversazione' };
+  // `r` nell'albero vuol dire "riparti da un'altra parte": apre il navigatore
+  // delle cartelle, che e' anche la strada per una conversazione nuova. Nel
+  // navigatore lo stesso comando alterna ripresa e avvio da zero — e' la stessa
+  // domanda, posta un passo piu' avanti.
+  if (comando === 'modo') return { tipo: 'conversazione' };
+  if (comando === 'copia') return { tipo: 'copia' };
   if (comando === 'profilo') return { tipo: 'profilo' };
   if (comando === 'coda') return { tipo: 'coda' };
   if (comando === 'note') return { tipo: 'note' };
+  if (comando === 'squadra') return { tipo: 'squadra' };
   if (comando === 'istruzioni') return { tipo: 'istruzioni' };
+  // Senza questa riga il tasto arriverebbe fin qui e morirebbe nel
+  // `.filter(Boolean)` di leggiNavigazione, con l'albero che non risponde: e' lo
+  // stesso errore che aveva reso muto Canc.
+  if (comando === 'impostazioni') return { tipo: 'impostazioni' };
   return null;
 }
 
@@ -244,6 +271,10 @@ export class Wrapper {
     titolo = null,
     diagnostica = false,
     profilo = null,
+    // Vero quando la scorciatoia arriva da `--tasto`, cioe' da una scelta fatta
+    // per questo avvio. Solo allora resta ferma: quella che viene dal file si
+    // rilegge quando il file cambia (vedi `rileggiScorciatoia`).
+    scorciatoiaDaFlag = false,
   } = {}) {
     this.cwd = cwd;
     // Titolo della tab: per difetto il nome della cartella di lavoro.
@@ -252,6 +283,7 @@ export class Wrapper {
     this.ripristinaCodice = ripristinaCodice;
     this.scorciatoia = analizzaScorciatoia(scorciatoia);
     this.descrizioneScorciatoia = scorciatoia;
+    this.scorciatoiaDaFlag = scorciatoiaDaFlag;
     this.diagnostica = diagnostica;
     // Il log e' sempre attivo: le decisioni sul cambio ramo non sono ricostruibili
     // dallo schermo, che Claude ridisegna. Con --tasti si aggiunge il dump dei byte.
@@ -283,8 +315,21 @@ export class Wrapper {
     this.attesaBarra = null; // prompt da rimettere nella barra appena Claude e' pronto
     this.timerCoda = null; // conto della quiete dopo cui parte il prossimo prompt in coda
     this.ultimoTasto = 0; // quando l'utente ha battuto l'ultimo tasto (vedi consegnaCoda)
-    this.timerReset = null; // sveglia per l'ora in cui la finestra dei token riparte
+    this.ombraBarra = ombraIniziale(); // il testo non ancora inviato, rispecchiato tasto per tasto (F5)
+    // Quando Claude ha scritto l'ultima volta. Serve a sapere se sta lavorando
+    // senza leggere lo schermo: mentre lavora l'output arriva, quando ha finito si
+    // ferma. E' lo stesso segnale su cui si regge la coda.
+    this.ultimoOutput = 0;
+    // Vero se dall'ultimo invio l'utente ha digitato del testo. Vedi
+    // `prendiTuLoSlot`: e' cio' che distingue un prompt scritto da te da un invio
+    // premuto per rispondere a una domanda.
+    this.haDigitato = false;
+    // Battito della squadra: dice «questa istanza c'e' ancora» anche mentre non
+    // succede niente. Vedi `battiFinoAllaFine`.
+    this.timerBattito = null;
     this.codaSospesa = false; // token esauriti: resta sospesa finche' non la si riattiva
+    this.nota = null; // messaggio di un attimo in fondo all'albero, o null
+    this.timerNota = null;
 
     // Fotografia dell'ambiente di partenza. Ogni processo Claude nasce da questa,
     // non dall'ambiente corrente: e' cio' che fa sparire da sole le variabili di
@@ -351,6 +396,11 @@ export class Wrapper {
     // ramo la sessione e' un'altra, e i prompt in coda devono seguirla.
     this.cambiaSessione(riprendi ?? randomUUID());
     this.attesaBarra = null; // il processo e' nuovo: l'attesa di quello vecchio non vale piu'
+    // E nemmeno la sospensione della coda: un processo nuovo e' un ripartire, e
+    // spesso il motivo per cui lo si e' rifatto e' proprio che i token c'erano di
+    // nuovo. Se invece sono ancora finiti la coda si risospende al primo
+    // controllo, che e' esattamente quello che deve fare.
+    this.riattivaCoda('processo nuovo');
     const argomenti = [];
 
     // `riprendi` e' una sessione che cb ha appena creato, gia' tagliata al punto
@@ -391,22 +441,28 @@ export class Wrapper {
     this.scrivi(sequenzaTitolo(this.titolo));
     this.processo = this.creaProcesso(argomenti);
 
+    // Il battito della squadra si arma **a ogni processo nuovo**, non una volta
+    // per sessione: un cambio ramo ricrea il processo e cambia il session_id, e un
+    // battito agganciato a quello vecchio terrebbe in vita un'istanza che non
+    // esiste piu' mentre quella vera scompare dall'elenco.
+    this.battiFinoAllaFine();
+
     this.processo.onData((dati) => {
+      this.ultimoOutput = Date.now();
       this.osservaMouse(dati);
       this.attesaBarra?.(); // finche' Claude disegna, il prompt da rimettere aspetta
       this.rimandaConsegna(); // e per lo stesso motivo la coda non parte
-      if (!this.inOverlay) this.scrivi(senzaTitolo(dati));
+      if (!this.inOverlay) this.scrivi(senzaKitty(senzaTitolo(dati)));
     });
 
     // Il primo controllo parte anche senza output: se Claude e' gia' fermo — o se
     // non scrive nulla dopo l'avvio — la quiete non arriverebbe mai da sola, e i
     // prompt gia' in coda resterebbero li' ad aspettare un turno che non c'e'.
     this.rimandaConsegna();
-    // La sveglia del reset si arma qui, cioe' a ogni processo nuovo: un cambio
-    // ramo lo ricrea, e un timer agganciato al processo vecchio scriverebbe in un
-    // pty morto. Ogni sessione aperta con cb ha la sua e scatta per conto proprio:
-    // e' quello che si vuole, sono conversazioni diverse.
-    this.programmaPromptDelReset();
+    // La sorveglianza dell'account: il cambio di team fatto con `/login` non passa
+    // da cb — il processo resta questo — quindi l'unico modo di accorgersene e'
+    // guardare il file dove Claude lo scrive.
+    this.sorvegliaAccount();
 
     this.programmaBarra(prompt);
 
@@ -494,7 +550,9 @@ export class Wrapper {
   // questa strada batte l'hook, che puo' solo consegnarlo come motivo di un
   // `decision: block`.
   consegnaCoda() {
-    if (!this.processo || this.inOverlay) return; // schermo di cb: l'utente sta scrivendo qui
+    // Scrive nel pty di Claude, non nello stdin dell'overlay: nessun conflitto
+    // con una schermata di cb aperta sopra, quindi la coda parte anche li'.
+    if (!this.processo) return;
     // Mentre l'utente digita non si inietta niente: il testo si mescolerebbe a
     // quello che sta scrivendo, e l'invio manderebbe il miscuglio.
     if (Date.now() - (this.ultimoTasto ?? 0) < QUIETE_CODA) return;
@@ -521,8 +579,28 @@ export class Wrapper {
     // prompt che parte, e l'invio manderebbe il miscuglio — cioe' lo stesso
     // guaio che `ultimoTasto` evita mentre stai digitando, ma con un testo fermo
     // da minuti, che nessuna quiete puo' rivelare.
+    this.mandaPrompt(testo);
+  }
+
+  // Scrive un prompt nella barra di Claude e lo manda.
+  //
+  // L'invio va in una **scrittura separata, poco dopo il testo**, e non attaccato
+  // in coda: un blocco lungo arrivato tutto in un colpo il CLI lo tratta come un
+  // incolla, e un `\r` che sta dentro quel blocco diventa un a capo del testo
+  // invece del tasto Invio. Il prompt resta cosi' nella barra, scritto e non
+  // mandato — misurato su un prompt di 154 caratteri, mentre quelli corti
+  // partivano.
+  //
+  // La barra si svuota prima: quello che c'era va **sostituito**, non allungato.
+  // testo: il prompt, gia' avvolto nei marcatori d'incolla se ha degli a capo
+  mandaPrompt(testo) {
+    if (!this.processo) return;
     this.processo.write(SVUOTA_BARRA);
-    this.processo.write(`${testo}\r`);
+    this.processo.write(testo);
+    // Non tiene sveglio il processo: se Claude chiude nel frattempo non c'e' piu'
+    // nessuno a cui mandare l'invio.
+    this.timerInvio = setTimeout(() => this.processo?.write('\r'), RITARDO_INVIO);
+    this.timerInvio.unref?.();
   }
 
   // Vero se la coda non deve consegnare niente.
@@ -533,11 +611,33 @@ export class Wrapper {
   // finche' qualcuno la riattiva, ed e' voluto: la finestra nuova e' tua, e la
   // coda non se la prende senza che tu abbia detto di ricominciare.
   //
-  // Chi la riattiva sono due, in alternativa: il prompt automatico del reset, se
-  // e' acceso, o il tuo primo invio dopo che la finestra e' ripartita.
+  // A riattivarla e' il tuo primo invio dopo che la finestra e' ripartita, o un
+  // cambio di account o team: li' i token sono di qualcun altro.
   // ritorna: true se il chiamante deve fermarsi
+  // I limiti d'uso, se sono ancora **di questo account**.
+  //
+  // Cambiando account o team i token ricominciano, ma il file sul disco resta
+  // quello di prima: lo riscrive la statusline, e lei gira nel processo di
+  // Claude, alla prima risposta dell'API. Fra il cambio e quella riscrittura cb
+  // leggerebbe «esauriti» da un account che non e' piu' quello in uso — e la
+  // coda, appena riattivata, si risospenderebbe al primo controllo.
+  //
+  // Un limite scritto prima del cambio vale quindi come **non saputo**, che e' la
+  // stessa cosa che vale quando la statusline non e' agganciata: la coda va
+  // avanti. E' la scelta giusta anche sbagliando, perche' l'errore costa un turno
+  // senza risposta, mentre l'errore opposto e' una coda ferma per sempre.
+  // ritorna: i limiti, o null se non valgono piu'
+  limitiDiQuestoAccount() {
+    const limiti = leggiLimiti();
+    if (!limiti || !this.cambioAccountIl) return limiti;
+    const scritti = istanteScrittura(limiti);
+    // Senza il campo non si sa di chi siano: dopo un cambio non ci si fida.
+    if (scritti === null || scritti < this.cambioAccountIl) return null;
+    return limiti;
+  }
+
   codaFerma() {
-    if (limiteEsaurito(leggiLimiti())) {
+    if (limiteEsaurito(this.limitiDiQuestoAccount())) {
       if (!this.codaSospesa) {
         this.codaSospesa = true;
         this.registra('coda: token esauriti, sospesa');
@@ -550,8 +650,7 @@ export class Wrapper {
   // Riattiva la coda dopo una sospensione per token esauriti.
   //
   // Non fa niente se non era sospesa, cosi' chi chiama non deve controllarlo: i
-  // due punti da cui si riattiva — il prompt del reset e l'invio dell'utente —
-  // scattano molto piu' spesso di una sospensione.
+  // punti da cui si riattiva scattano molto piu' spesso di una sospensione.
   // motivo: cosa l'ha riattivata, per il diagnosi.log
   riattivaCoda(motivo) {
     if (!this.codaSospesa) return;
@@ -560,63 +659,113 @@ export class Wrapper {
     this.rimandaConsegna();
   }
 
-  // Arma la sveglia per l'ora in cui la finestra dei token riparte.
+  // Rilegge la scorciatoia dalle impostazioni, per farla valere **adesso**.
   //
-  // Si riarma da sola dopo ogni scatto, quindi il timer e' sempre uno solo e
-  // segue le finestre una dopo l'altra senza che nessuno se ne debba ricordare.
-  // Se i limiti non si sanno ancora — la statusline non ha ancora girato, o non
-  // e' agganciata — si riprova piu' tardi invece di rinunciare per sempre: al
-  // primo avvio quel file spesso non c'e' ancora.
-  programmaPromptDelReset() {
-    clearTimeout(this.timerReset);
-    // Spento: non si arma niente e non si riprova. Chi non l'ha acceso non deve
-    // nemmeno avere un timer che gira.
-    if (!promptAlResetAttivo()) return;
-    const limiti = leggiLimiti();
-    const attesa = attesaFinoAlReset(limiti);
-
-    if (attesa === null) {
-      this.timerReset = setTimeout(() => this.programmaPromptDelReset(), RIPROVA_RESET);
-      this.timerReset.unref?.();
-      return;
+  // Era fissata alla nascita del wrapper: cambiandola da `esc esc` a `f2` la
+  // sessione in corso continuava a rispondere a `esc esc`, e il tasto nuovo
+  // funzionava solo nelle finestre aperte dopo. Da fuori sembra che la schermata
+  // delle impostazioni non abbia fatto niente.
+  //
+  // Non si rilegge quando la scorciatoia arriva da `--tasto`: quella e' una
+  // scelta fatta per questo avvio, e il flag vince di proposito (vedi README).
+  // Da `CB_TASTO` invece continua a vincere da se', perche' `impostazione` guarda
+  // l'ambiente prima del file.
+  rileggiScorciatoia() {
+    if (this.scorciatoiaDaFlag) return;
+    const scelta = impostazione('scorciatoia', this.descrizioneScorciatoia);
+    if (!scelta || scelta === this.descrizioneScorciatoia) return;
+    try {
+      this.scorciatoia = analizzaScorciatoia(scelta);
+      this.descrizioneScorciatoia = scelta;
+      this.registra(`scorciatoia aggiornata: ${scelta}`);
+    } catch (errore) {
+      // Un valore illeggibile non deve lasciare la sessione senza scorciatoia:
+      // si tiene quella di prima, che funziona.
+      this.registra(`scorciatoia non valida (${scelta}): ${errore.message}`);
     }
-
-    this.registra(`reset: prompt fra ${Math.round(attesa / 1000)}s (alle ${oraReset(limiti)})`);
-    this.timerReset = setTimeout(() => this.mandaPromptDelReset(), attesa);
-    // Non tiene sveglio il processo: con Claude chiuso non c'e' piu' nessuno a cui
-    // scrivere, e restare vivi per un timer sarebbe solo un processo che non muore.
-    this.timerReset.unref?.();
   }
 
-  // Scrive il prompt del reset nella barra di Claude, e riarma la sveglia per la
-  // finestra dopo.
+  // Sorveglia account e team: cambiandoli, la coda sospesa riparte.
   //
-  // Non guarda se i token erano finiti davvero: la finestra riparte a quell'ora
-  // comunque, e un turno che non era stato interrotto costa il prompt piu' corto
-  // che il modello possa dare — molto meno di quanto costerebbe indovinare.
+  // Il tasto `m` di cb non e' l'unico modo di cambiare account: con `/login` lo
+  // cambia il CLI, e li' il processo **non** riparte per mano di cb. Non restava
+  // che guardare dove Claude lo scrive: `~/.claude.json`, campo `oauthAccount`
+  // (vedi src/account.js). Non e' leggere lo schermo — e' la stessa strada dei
+  // transcript e del file dei limiti: un file su disco, letto come dato.
   //
-  // Se l'utente sta scrivendo si rimanda di poco: iniettare in quel momento
-  // mescolerebbe il testo a quello che ha in mano, e l'invio manderebbe il
-  // miscuglio. Con una schermata di cb aperta, stessa cosa.
-  mandaPromptDelReset() {
-    if (!this.processo) return;
-    // Ricontrollato allo scatto e non solo quando si arma: la sveglia dorme per
-    // ore, e in quelle ore l'impostazione puo' essere stata spenta.
-    if (!promptAlResetAttivo()) return;
-    if (this.inOverlay || Date.now() - (this.ultimoTasto ?? 0) < QUIETE_CODA) {
-      this.timerReset = setTimeout(() => this.mandaPromptDelReset(), QUIETE_CODA);
-      this.timerReset.unref?.();
-      return;
-    }
+  // Si riaggancia a ogni chiamata (`unwatchFile` prima): la si chiama a ogni
+  // processo nuovo, e senza staccare prima si finirebbe con piu' osservatori sullo
+  // stesso file, cioe' piu' riattivazioni per un cambio solo.
+  sorvegliaAccount() {
+    const percorso = percorsoConfigClaude();
+    fs.unwatchFile(percorso);
 
-    this.registra('reset: mando il prompt della finestra nuova');
-    this.processo.write(SVUOTA_BARRA);
-    this.processo.write(`${PROMPT_RESET}\r`);
-    // La coda riparte **insieme** al prompt: se il prompt automatico c'e', e' lui
-    // il segnale che la finestra nuova e' cominciata, e aspettare anche un invio
-    // dell'utente vorrebbe dire tenere ferma la coda per niente.
-    this.riattivaCoda('prompt del reset');
-    this.programmaPromptDelReset();
+    this.accountVisto = leggiAccount();
+    try {
+      const osservatore = fs.watchFile(percorso, { interval: intervalloAccount() }, () => {
+        const adesso = leggiAccount();
+        // Il file lo riscrive Claude di continuo, per cose che non c'entrano:
+        // conta solo se **gli uuid** sono cambiati davvero.
+        if (!cambiatoAccount(this.accountVisto, adesso)) return;
+        this.accountVisto = adesso;
+        this.registra('account o team cambiato');
+        this.accountCambiato();
+      });
+      // Non tiene sveglio il processo: con Claude chiuso non c'e' piu' nessuno a
+      // cui scrivere.
+      osservatore?.unref?.();
+    } catch (errore) {
+      // Un file che non si riesce a osservare non e' un motivo per non lavorare.
+      this.registra(`account non sorvegliato: ${errore.message}`);
+    }
+  }
+
+  // Cosa succede quando cambi account o team.
+  //
+  // I token dell'account nuovo ci sono, quindi una coda sospesa perche' erano
+  // finiti non ha piu' motivo di stare ferma. Era proprio il caso in cui si cambia
+  // account — si cambia perche' i token sono finiti — e la coda restava bloccata
+  // dietro a un limite che riguardava qualcun altro.
+  //
+  // L'istante si segna prima di riattivare: da li' in poi i limiti sul disco
+  // valgono come non saputi finche' la statusline non li riscrive (vedi
+  // `limitiDiQuestoAccount`), o il controllo successivo la risospenderebbe subito.
+  accountCambiato() {
+    // Troncato al secondo perche' e' la precisione con cui la statusline scrive
+    // `scrittoIl`: confrontando i millisecondi, un file scritto nello stesso
+    // secondo del cambio risulterebbe piu' vecchio del cambio, e verrebbe buttato
+    // per una cifra che nella sorgente non c'e'.
+    this.cambioAccountIl = Math.floor(Date.now() / 1000) * 1000;
+    this.riattivaCoda('account o team cambiato');
+  }
+
+  // **Se mandi tu un prompt, il prossimo della coda se ne va.**
+  //
+  // La coda esiste per mandare al posto tuo quando non ci sei. Se ci sei e scrivi
+  // tu, quel turno l'hai preso: il prompt accodato che sarebbe partito adesso non
+  // serve piu', ed e' proprio il caso che si vedeva — scrivevi «continua» piu' in
+  // fretta della coda, e un turno dopo partiva anche il suo, identico.
+  //
+  // Si consuma **solo nella finestra in cui sarebbe partita lei**, cioe' con
+  // Claude fermo: un invio battuto mentre Claude lavora e' un'altra cosa — una
+  // risposta a una domanda, una conferma — e non deve mangiarsi niente. E solo se
+  // hai davvero scritto: un invio a vuoto sulla barra non e' un prompt.
+  //
+  // Che Claude sia fermo lo dice il **silenzio del suo output**, mai lo schermo:
+  // e' lo stesso segnale su cui si regge la consegna.
+  prendiTuLoSlot() {
+    if (!this.haDigitato) return;
+    if (Date.now() - this.ultimoOutput < QUIETE_CODA) return; // sta ancora lavorando
+
+    const coda = leggiCoda(this.sessionId);
+    const indice = indiceProssimo(coda);
+    if (indice < 0) return;
+
+    const quanto = coda[indice].testo.length;
+    togli(this.sessionId, indice);
+    this.registra(
+      `coda: hai mandato tu, tolgo il prossimo (${quanto} caratteri), ne restano ${leggiCoda(this.sessionId).length}`,
+    );
   }
 
   // Fa ripartire il conto della quiete a ogni blocco di output.
@@ -682,8 +831,50 @@ export class Wrapper {
       } catch {
         // una coda che non si sposta non e' un motivo per non cambiare sessione
       }
+      // E le prese sui file vanno mollate, per la stessa ragione della coda: la
+      // sessione vecchia non manda piu' hook, quindi nessuno chiamera' mai il suo
+      // rilascio di fine turno. Senza questo, dopo ogni cambio ramo ti ritrovi i
+      // tuoi stessi file bloccati **da te** fino alla scadenza — e a negarteli
+      // sarebbe un'istanza che non esiste piu'.
+      // **Solo a squadra accesa.** `rilasciaTurno` batte prima di mollare, e
+      // battere crea la cartella del registro: con la squadra spenta cb lasciava
+      // un `~/.claude/cb/lavori/<cartella>/vivo-<sessione>` a ogni cambio ramo,
+      // in progetti dove la squadra non e' mai stata accesa. Trovati due file
+      // cosi' in un progetto qualsiasi — roba scritta per una funzione spenta.
+      try {
+        if (impostazioneAccesa('squadra')) rilasciaTurno(this.cwd, this.sessionId);
+      } catch {
+        // impostazioni illeggibili: non e' un motivo per non cambiare sessione
+      }
     }
     this.sessionId = nuovo;
+  }
+
+  // Tiene vivo il battito della squadra finche' cb e' in piedi.
+  //
+  // **E' l'unico segnale che copre l'inattivita'**, e serve proprio per quello.
+  // Gli hook battono quando succede qualcosa: un'istanza che aspetta te non fa
+  // succedere niente, e senza questo timer scadeva — spariva dall'elenco della
+  // squadra pur avendo il terminale aperto davanti. E' successo: due istanze al
+  // lavoro sulla stessa cartella, e la schermata che diceva «nessun altro».
+  //
+  // Un timer e non un aggancio ai tasti o all'output: quelli mancano esattamente
+  // nel caso da coprire. `unref` perche' restare vivi per un battito, con Claude
+  // chiuso, sarebbe solo un processo che non muore.
+  battiFinoAllaFine() {
+    clearInterval(this.timerBattito);
+    if (!impostazioneAccesa('squadra')) return;
+
+    const colpo = () => {
+      try {
+        batti(this.cwd, this.sessionId);
+      } catch {
+        // disco pieno, permesso negato: l'istanza sembrera' ferma, e basta
+      }
+    };
+    colpo();
+    this.timerBattito = setInterval(colpo, BATTITO_SQUADRA);
+    this.timerBattito.unref?.();
   }
 
   // Prende nota dei modi mouse che Claude accende o spegne, leggendo il suo
@@ -806,7 +997,7 @@ export class Wrapper {
     return new Promise((risolvi) => {
       const ascoltatore = (dati) => {
         for (const comando of azioniNavigazione(dati)) {
-          if (comando === 'conversazione') {
+          if (comando === 'modo') {
             process.stdin.off('data', ascoltatore);
             return risolvi('selettori');
           }
@@ -824,6 +1015,13 @@ export class Wrapper {
           if (comando === 'istruzioni') {
             process.stdin.off('data', ascoltatore);
             return risolvi('istruzioni');
+          }
+          // Le impostazioni valgono su ogni avviso, come le istruzioni: sono
+          // proprio le schermate su cui si resta piantati, ed e' li' che serve
+          // poter cambiare la scorciatoia o la cartella di lavoro.
+          if (comando === 'impostazioni') {
+            process.stdin.off('data', ascoltatore);
+            return risolvi('impostazioni');
           }
           // Da un avviso non si risale da nessuna parte: dietro c'e' Claude, e
           // Canc ci porta come Esc. Restano tutt'e due perche' Canc deve
@@ -912,6 +1110,10 @@ export class Wrapper {
         this.chiudiOverlay();
         return;
       }
+      return this.mostraOverlay();
+    }
+    if (scelta === 'impostazioni') {
+      await this.mostraImpostazioni();
       return this.mostraOverlay();
     }
     if (scelta === 'profilo') {
@@ -1098,6 +1300,22 @@ export class Wrapper {
         voce = vista.perUuid.get(selezione);
         break;
       }
+      // Copia negli appunti il prompt su cui sta il cursore. Non cambia niente
+      // — ne' conversazione, ne' processo, ne' file — quindi si resta qui, con
+      // la nota che dice se e' andata: senza, un tasto che non muove nulla
+      // sembra un tasto rotto.
+      //
+      // Si copia `voce.testo` e non il testo dell'elenco: quello e' passato da
+      // `testoLeggibile`, che schiaccia gli a capo per starci in una riga — e un
+      // prompt copiato senza i suoi a capo non e' piu' quel prompt.
+      if (azione.tipo === 'copia') {
+        const scelto = vista.perUuid.get(selezione);
+        const testo = String(scelto?.testo ?? '').trim();
+        const fatto = await this.copiaNegliAppunti(testo);
+        this.registra(`copia negli appunti: ${fatto ? 'fatta' : 'fallita'} (${testo.length} caratteri)`);
+        this.mostraNota(fatto ? T.albero.copiato : T.albero.nonCopiato);
+        continue;
+      }
       // Rilancia la stessa conversazione con altre variabili d'ambiente. Non
       // apre niente se non ci sono profili configurati: e' una funzione che chi
       // non la usa non deve nemmeno vedere.
@@ -1126,6 +1344,16 @@ export class Wrapper {
         }
         continue;
       }
+      // La squadra: chi altro sta lavorando in questa cartella. Come le note,
+      // non tocca ne' conversazione ne' processo — si guarda e si torna
+      // all'albero dove lo si era lasciato.
+      if (azione.tipo === 'squadra') {
+        if ((await this.mostraSquadra()) === 'esci') {
+          this.chiudiOverlay();
+          return;
+        }
+        continue;
+      }
       // Le istruzioni si leggono e si torna qui, con la stessa vista e lo stesso
       // cursore: `ridisegnaOverlay` viene riassegnato in cima al ciclo.
       if (azione.tipo === 'istruzioni') {
@@ -1133,6 +1361,12 @@ export class Wrapper {
           this.chiudiOverlay();
           return;
         }
+        continue;
+      }
+      // Le impostazioni: come le istruzioni, si esce di li' e si torna all'albero
+      // dove lo si era lasciato.
+      if (azione.tipo === 'impostazioni') {
+        await this.mostraImpostazioni();
         continue;
       }
       // Da qui si esce dalla conversazione corrente: si sceglie un'altra
@@ -1249,6 +1483,17 @@ export class Wrapper {
             });
             return;
           }
+          // Le impostazioni si aprono anche di qui, e al ritorno il menu si
+          // ritrova con la stessa voce e lo stesso stato: la scelta fatta finora
+          // non si perde per un tasto premuto.
+          if (azione.tipo === 'impostazioni') {
+            process.stdin.off('data', ascoltatore);
+            this.mostraImpostazioni().then(() => {
+              process.stdin.on('data', ascoltatore);
+              ridisegna();
+            });
+            return;
+          }
           if (azione.tipo === 'lettera') {
             // `r` vale solo mentre la casella si vede: altrove e' un tasto che
             // non c'e', e accenderlo di nascosto salverebbe a sorpresa.
@@ -1308,6 +1553,12 @@ export class Wrapper {
         }
         return this.scegliProfilo(vista, selezione);
       }
+      // Le impostazioni: e' lo stesso avviso che spiega dove si scrivono i
+      // profili, cioe' proprio quel file. Uscendone si torna qui.
+      if (scelta === 'impostazioni') {
+        await this.mostraImpostazioni();
+        return this.scegliProfilo(vista, selezione);
+      }
       if (scelta !== 'selettori') return false; // si torna all'albero
       if ((await this.cambiaConversazione()) === 'indietro') await this.mostraOverlay();
       return true;
@@ -1347,6 +1598,16 @@ export class Wrapper {
             process.stdin.off('data', ascoltatore);
             this.mostraIstruzioni(T.istruzioni.profili).then((dove) => {
               if (dove === 'esci') return concludi('esci');
+              process.stdin.on('data', ascoltatore);
+              ridisegna();
+            });
+            return;
+          }
+          // Le impostazioni: e' il file in cui i profili stessi si scrivono, e si
+          // torna qui sul profilo che era scelto.
+          if (azione.tipo === 'impostazioni') {
+            process.stdin.off('data', ascoltatore);
+            this.mostraImpostazioni().then(() => {
               process.stdin.on('data', ascoltatore);
               ridisegna();
             });
@@ -1451,12 +1712,17 @@ export class Wrapper {
       colonne: process.stdout.columns || 120,
       altezza: process.stdout.rows || 30,
       ripristinaCodice: this.ripristinaCodice,
-      extra: { lunga: T.albero.extraLunga, corta: T.albero.extraCorta },
+      extra: {
+        lunga: T.albero.extraLunga,
+        corta: T.albero.extraCorta,
+        minima: T.albero.extraMinima,
+      },
       menu,
       daRimandare,
       ricorda,
       ricordabile,
       profili,
+      nota: this.nota,
     });
 
     this.scrivi(PULISCI_SCHERMO);
@@ -1464,6 +1730,35 @@ export class Wrapper {
     // \r\n dopo l'ultima riga la farebbe scorrere di uno portando via
     // l'intestazione.
     this.scrivi(righe.join('\r\n'));
+  }
+
+  // Metodo a parte come `apriCartelle`, e per la stessa ragione: i moduli ESM
+  // sono in sola lettura, e senza di lui le prove non potrebbero verificare che
+  // `c` copia **quel** testo — l'unico modo sarebbe scrivere davvero negli
+  // appunti di chi le esegue, cioe' portarglieli via.
+  // testo: quello da copiare
+  // ritorna: Promise<boolean>
+  copiaNegliAppunti(testo) {
+    return copiaNegliAppunti(testo);
+  }
+
+  // Accende la nota in fondo all'albero e la spegne da sola dopo un attimo.
+  //
+  // Lo spegnimento ridisegna, ma **solo se la nota e' ancora la sua**: nel
+  // frattempo si puo' essere usciti dall'albero o averne accesa un'altra, e un
+  // ridisegno fuori tempo scriverebbe l'albero sopra la schermata che c'e' adesso.
+  // Il timer e' `unref`: restare vivi per una nota sarebbe un processo che non muore.
+  // testo: cosa scrivere, o null per spegnerla subito
+  mostraNota(testo) {
+    clearTimeout(this.timerNota);
+    this.nota = testo;
+    if (!testo) return;
+    this.timerNota = setTimeout(() => {
+      if (this.nota !== testo) return;
+      this.nota = null;
+      this.ridisegnaOverlay?.();
+    }, DURATA_NOTA);
+    this.timerNota.unref?.();
   }
 
   // Legge un tasto di navigazione dallo stdin grezzo.
@@ -1554,6 +1849,37 @@ export class Wrapper {
     }
   }
 
+  // La schermata della squadra (vedi src/squadra.js): chi altro sta lavorando in
+  // questa cartella e cosa ha in mano.
+  //
+  // Sola lettura, con un tasto solo che agisce: `x`, che libera un file. La
+  // delle istanze, e l'utente la guarda. Come la coda non porta da nessuna parte
+  // e non tocca il processo.
+  // ritorna: 'indietro' (Esc, si torna all'albero) o 'esci' (Canc, dritti a Claude)
+  async mostraSquadra() {
+    try {
+      return await this.apriSquadra();
+    } finally {
+      // Stessa chiusura della coda: la schermata lascia il buffer normale, e
+      // senza riaffermare quello alternativo l'albero tornerebbe a video in mezzo
+      // allo storico del terminale.
+      this.apriSchermo();
+      if (process.stdin.isTTY) process.stdin.setRawMode(true);
+      process.stdin.resume();
+      this.ultimoTasto = 0;
+      this.rimandaConsegna();
+    }
+  }
+
+  // Apre la schermata della squadra. Metodo a parte come `apriNote`, e per la
+  // stessa ragione: i moduli ESM sono in sola lettura, e senza questo le prove
+  // dovrebbero aprire davvero una schermata che si prende lo stdin.
+  // ritorna: quello che restituisce apriSquadra
+  async apriSquadra() {
+    const { apriSquadra } = await import('./squadra.js');
+    return apriSquadra({ cartella: this.cwd });
+  }
+
   // Le note della cartella di lavoro (vedi src/note.js).
   //
   // Legate alla cartella e non alla sessione: la schermata non ha niente da
@@ -1581,6 +1907,45 @@ export class Wrapper {
     const { apriNote } = await import('./note.js');
     return apriNote({ cartella: this.cwd });
   }
+
+  // La schermata delle impostazioni (vedi src/configura.js), che da qui si apre
+  // con f12 come da ogni altra schermata.
+  //
+  // Non porta da nessuna parte e non tocca ne' conversazione ne' processo: si
+  // sceglie, si salva, si torna dov'eri. La lingua fa eccezione a meta' — cb non
+  // si rilancia da dentro una sessione (sarebbe chiudere Claude per una
+  // traduzione), quindi vale dalla volta dopo, e la pagina delle istruzioni lo
+  // dice.
+  //
+  // Lo stdin va rimesso come lo vuole il wrapper in un `finally`, come per la
+  // coda e le note: la schermata alla chiusura lo lascia com'era prima.
+  async mostraImpostazioni() {
+    this.inOverlay = true;
+    try {
+      await this.apriImpostazioni();
+    } finally {
+      // La schermata chiude il buffer alternativo uscendo, e dietro c'e' di nuovo
+      // lo schermo normale: senza riaffermarlo, quello che torna a video si
+      // ritroverebbe in mezzo allo storico del terminale.
+      this.apriSchermo();
+      if (process.stdin.isTTY) process.stdin.setRawMode(true);
+      process.stdin.resume();
+      // E il tasto che apre l'albero: cambiato qui dentro, deve valere da subito.
+      this.rileggiScorciatoia();
+      this.ultimoTasto = 0; // i tasti battuti qui dentro erano per cb
+      this.rimandaConsegna();
+    }
+  }
+
+  // Metodo a parte come `apriNote`, e per la stessa ragione: e' il punto che le
+  // prove sostituiscono per verificare che f12 apra le impostazioni, senza una
+  // schermata vera che si prenda lo stdin.
+  // ritorna: quello che restituisce apriImpostazioni
+  async apriImpostazioni() {
+    const { apriImpostazioni } = await import('./configura.js');
+    return apriImpostazioni({ ingresso: process.stdin, uscita: process.stdout });
+  }
+
 
   async mostraNote() {
     try {
@@ -1872,12 +2237,8 @@ export class Wrapper {
     this.spegniMouse();
     // Stessa ragione per il conto della coda: scattando dopo il kill scriverebbe
     // in un pty morto, o peggio nel processo che nasce subito dopo, che sta
-    // ancora avviandosi. Vale identico per la sveglia del reset dei token, che
-    // dorme per ore ed e' quindi quella con piu' probabilita' di svegliarsi in un
-    // mondo cambiato.
+    // ancora avviandosi.
     clearTimeout(this.timerCoda);
-    clearTimeout(this.timerReset);
-    this.timerReset = null;
 
     const attesa = new Promise((risolvi) => {
       this.risolviUscita = risolvi;
@@ -2053,13 +2414,33 @@ export class Wrapper {
 
     const token = tokenizza(dati);
 
-    // Il tuo invio riattiva una coda sospesa, ma solo a finestra ripartita: e' la
-    // strada che vale quando il prompt automatico del reset e' spento, e allora
-    // «la finestra nuova e' cominciata» lo dice il primo prompt che manti tu.
-    // Prima del reset un invio non riattiva niente: i token sono ancora finiti, e
-    // la coda tornerebbe a sospendersi al controllo dopo.
+    // F5: manda alla note il testo non ancora inviato della barra, invece di
+    // lasciarlo sparire quando il turno finisce prima che tu decida di
+    // mandarlo o no. Non conta come testo digitato ne' come invio: non e'
+    // roba per la coda, e non deve prendersi il suo slot.
+    const pressioneF5 = token.find((voce) => voce.tasto?.vk === VK_F5 && !voce.tasto.rilascio);
+    if (pressioneF5) {
+      const resto = token.filter((voce) => voce.tasto?.vk !== VK_F5);
+      if (resto.length > 0) this.inoltra(Buffer.concat(resto.map((voce) => voce.bytes)));
+      this.mandaBarraANota();
+      return;
+    }
+
+    // Il tuo invio riattiva una coda sospesa, ma solo a finestra ripartita: «la
+    // finestra nuova e' cominciata» lo dice il primo prompt che mandi tu. Prima del
+    // reset un invio non riattiva niente: i token sono ancora finiti, e la coda
+    // tornerebbe a sospendersi al controllo dopo.
     if (this.codaSospesa && contieneInvio(token) && !limiteEsaurito(leggiLimiti())) {
       this.riattivaCoda('primo invio della finestra nuova');
+    }
+
+    // Il tuo prompt si prende lo slot della coda: prima si annota che hai
+    // scritto, poi l'invio lo consuma. In quest'ordine, o un incolla che arriva
+    // gia' con l'invio dentro non conterebbe come testo.
+    if (contieneTesto(token)) this.haDigitato = true;
+    if (contieneInvio(token)) {
+      this.prendiTuLoSlot();
+      this.haDigitato = false;
     }
 
     if (this.diagnostica) {
@@ -2074,6 +2455,19 @@ export class Wrapper {
       this.registra(`tasti  ${esadecimale}  ->  ${letti}`);
       this.scrivi(`\r\n[cb] ${esadecimale}  ->  ${letti}\r\n`);
     }
+    // Scorciatoia fatta di soli modificatori (`ctrl+alt`, AltGr compreso): non c'e'
+    // niente da contare ne' da trattenere, decide il rilascio. I byte si
+    // inoltrano comunque — sono modificatori senza tasto, e a Claude non fanno
+    // niente — cosi' non serve indovinare quali pezzi della combinazione siano
+    // gia' passati.
+    if (this.scorciatoia.soloModificatori) {
+      this.statoModificatori ??= statoModificatoriIniziale();
+      const scatta = modificatoriScattano(token, this.scorciatoia, this.statoModificatori);
+      this.inoltra(dati);
+      if (scatta) this.mostraOverlay();
+      return;
+    }
+
     const { pressioni, consumati } = contaInTesta(token, this.scorciatoia);
     const richieste = this.scorciatoia.ripetizioni;
 
@@ -2158,8 +2552,37 @@ export class Wrapper {
   }
 
   // Inoltra byte al processo Claude.
+  //
+  // E' l'unico punto da cui i tasti raggiungono davvero la barra di Claude
+  // (gli altri finiscono trattenuti, o sono la scorciatoia dell'albero): per
+  // questo e' anche l'unico punto da cui aggiornare il rispecchio della barra
+  // (src/ombra.js), che F5 usa per mandarla a una nota.
   inoltra(dati) {
-    this.processo?.write(dati.toString('binary'));
+    this.ombraBarra = aggiornaOmbra(this.ombraBarra, dati);
+    // utf8, not 'binary': node-pty re-encodes strings as UTF-8, so a 'binary'
+    // string double-encoded every non-ASCII byte («è» reached Claude as «Ã¨»).
+    this.processo?.write(dati.toString('utf8'));
+  }
+
+  // Manda alla note il testo non ancora inviato della barra di Claude, e la
+  // svuota (F5).
+  //
+  // Il testo non si legge dallo schermo — cb non lo fa mai — ma dal
+  // rispecchio che `inoltra` tiene aggiornato tasto per tasto. Se in mezzo e'
+  // arrivato un tasto che il rispecchio non sa seguire con certezza (freccia
+  // su/giu' dello storico di Claude, salto per parola...) non si tocca
+  // niente: meglio non salvare che salvare un testo che nella barra non c'e'
+  // mai stato.
+  mandaBarraANota() {
+    const { testo, sicura } = this.ombraBarra;
+    if (!sicura || !testo.trim()) {
+      this.registra(`F5: nota non salvata (sicura=${sicura}, ${testo.length} caratteri)`);
+      return;
+    }
+    salvaNota(this.cwd, Infinity, { corpo: testo });
+    this.registra(`F5: nota salvata (${testo.length} caratteri)`);
+    this.processo?.write(SVUOTA_BARRA);
+    this.ombraBarra = ombraIniziale();
   }
 
   // Ripristina il terminale ed esce.
@@ -2169,6 +2592,11 @@ export class Wrapper {
   // l'overlay a schermo — resterebbero accesi e la shell diventerebbe
   // inutilizzabile (vedi SPEGNI_MODI_INPUT).
   chiudi(codice) {
+    // Il battito si ferma qui. E' `unref`, quindi non tratterrebbe il processo,
+    // ma lasciarlo correre in un'uscita lenta vorrebbe dire dire «ci sono ancora»
+    // mentre si sta chiudendo. Chi resta lo saprebbe dal SessionEnd, ma per un
+    // minuto vedrebbe un'istanza che non c'e'.
+    clearInterval(this.timerBattito);
     if (process.stdin.isTTY) process.stdin.setRawMode(false);
     this.scrivi(SPEGNI_MODI_INPUT);
     process.exit(codice);

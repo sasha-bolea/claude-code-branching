@@ -18,9 +18,12 @@ import { azioniNavigazione } from './tasti.js';
 import {
   annotaCartellaScelta,
   applicaAzione,
+  applicaNome,
   componiRighe,
+  creaCartella,
   disegna,
   figli,
+  nomeValido,
   selezionaCartella,
   statoIniziale,
 } from './cartelle.js';
@@ -355,6 +358,123 @@ function terminaleFinto() {
   delete process.env.CB_CARTELLA_SCELTA;
   annotaCartellaScelta(radice);
   assert.equal(fs.readFileSync(file, 'utf8'), alfa, 'senza la variabile non scrive niente');
+}
+
+// --- cartella nuova -------------------------------------------------------
+
+// Il nome di una cartella: quello che si rifiuta si rifiuta **dicendo perche'**,
+// e i separatori sono vietati apposta — un nome con dentro uno slash creerebbe
+// una catena di cartelle che nessuno ha chiesto.
+{
+  assert.equal(nomeValido('progetto'), true);
+  assert.equal(nomeValido('con spazi e accenti à'), true);
+  assert.equal(nomeValido(''), false, 'il vuoto non e un nome');
+  assert.equal(nomeValido('.'), false);
+  assert.equal(nomeValido('..'), false, 'e nemmeno risalire di un livello');
+  for (const brutto of ['con/slash', 'con\\backslash', 'due:punti', 'ast*', 'quale?', 'vir"', 'a<b', 'a>b', 'a|b']) {
+    assert.equal(nomeValido(brutto), false, `${brutto} non e un nome valido`);
+  }
+}
+
+// La creazione vera: una cartella che esiste gia' **non e' un errore**, perche'
+// il risultato che volevi c'e' gia'.
+{
+  const dove = path.join(base, 'crea');
+  fs.mkdirSync(dove, { recursive: true });
+
+  const fatta = creaCartella(dove, 'nuova');
+  assert.equal(fatta.percorso, path.join(dove, 'nuova'));
+  assert.ok(fs.existsSync(fatta.percorso), 'la cartella c e davvero');
+
+  const ancora = creaCartella(dove, 'nuova');
+  assert.equal(ancora.percorso, path.join(dove, 'nuova'), 'gia esistente: si torna la sua');
+  assert.equal(ancora.errore, undefined, 'e non e un errore');
+
+  const spazi = creaCartella(dove, '  con spazi  ');
+  assert.ok(fs.existsSync(path.join(dove, 'con spazi')), 'gli spazi ai bordi si tolgono');
+
+  assert.ok(creaCartella(dove, 'con/slash').errore, 'un nome invalido non crea niente');
+  assert.equal(fs.existsSync(path.join(dove, 'con')), false, 'e non crea nemmeno il pezzo prima');
+}
+
+// Il campo del nome dentro al selettore: si apre con `+` sulla riga scelta, si
+// scrive, e invio crea. Da un file si crea nella cartella che lo contiene, come
+// fa invio: la riga dice **dove**, non per forza cosa.
+{
+  const stato = {
+    contesto: statoIniziale({ home: base, radice, cwd: alfa }),
+    ripresa: false,
+  };
+  stato.righe = componiRighe(stato.contesto);
+  stato.indice = stato.righe.findIndex((r) => r.percorso === alfa);
+
+  applicaAzione(stato, 'nuova');
+  assert.equal(stato.nuova.genitore, alfa, 'il campo si apre sulla cartella scelta');
+
+  for (const c of 'creata') applicaNome(stato, { tipo: 'carattere', valore: c });
+  assert.equal(stato.nuova.nome, 'creata');
+
+  // Il cursore si muove come in ogni altro campo di cb.
+  applicaNome(stato, { tipo: 'freccia', valore: 'sinistra' });
+  applicaNome(stato, { tipo: 'carattere', valore: 'X' });
+  assert.equal(stato.nuova.nome, 'creatXa', 'si scrive nel punto del cursore');
+  applicaNome(stato, { tipo: 'cancella' });
+  assert.equal(stato.nuova.nome, 'creata');
+
+  applicaNome(stato, { tipo: 'invio' });
+  assert.equal(stato.nuova, null, 'creata: il campo si chiude');
+  assert.ok(fs.existsSync(path.join(alfa, 'creata')), 'e la cartella esiste');
+  assert.equal(
+    stato.righe[stato.indice].percorso,
+    path.join(alfa, 'creata'),
+    'col cursore sopra, che e dove si vuole essere subito dopo averla fatta',
+  );
+
+  // Un nome invalido lascia il campo aperto col motivo scritto: il nome si
+  // corregge invece di doverlo riscrivere da capo.
+  applicaAzione(stato, 'nuova');
+  for (const c of 'a/b') applicaNome(stato, { tipo: 'carattere', valore: c });
+  applicaNome(stato, { tipo: 'invio' });
+  assert.ok(stato.nuova, 'il campo resta aperto');
+  assert.ok(stato.nuova.errore, 'e dice cosa non va');
+  applicaNome(stato, { tipo: 'cancella' });
+  assert.equal(stato.nuova.errore, null, 'riscrivendo, il messaggio di prima se ne va');
+
+  // Esc lascia perdere: niente cartella e niente messaggi.
+  applicaNome(stato, { tipo: 'annulla' });
+  assert.equal(stato.nuova, null);
+  assert.equal(fs.existsSync(path.join(alfa, 'ab')), false, 'non ha creato niente');
+
+  // Invio a vuoto chiude e basta: un campo vuoto non e' una richiesta.
+  applicaAzione(stato, 'nuova');
+  applicaNome(stato, { tipo: 'invio' });
+  assert.equal(stato.nuova, null, 'invio a vuoto chiude il campo');
+}
+
+// Il ciclo vero: `+` apre il campo, le lettere ci finiscono dentro invece di
+// navigare — «s» non deve scendere di una riga mentre scrivi «sotto».
+{
+  const { ingresso, uscita } = terminaleFinto();
+  const attesa = selezionaCartella({ radice, cwd: alfa, ingresso, uscita });
+  const batti = (testo) => ingresso.emit('data', Buffer.from(testo, 'utf8'));
+
+  batti('+');
+  assert.match(uscita.scritto, /cartella nuova in alfa/, 'il campo dice dove sta creando');
+  assert.match(uscita.scritto, /scrivi il nome/, 'e la legenda cambia coi tasti');
+
+  batti('sss');
+  assert.match(uscita.scritto, /cartella nuova in alfa: sss█/, 'le lettere sono lettere');
+
+  // `scritto` accumula ogni disegno: per dire che il campo **non** c'e' piu' si
+  // guarda solo quello che viene scritto da qui in avanti.
+  uscita.scritto = '';
+  batti('\r');
+  assert.ok(fs.existsSync(path.join(alfa, 'sss')), 'invio crea la cartella');
+  assert.doesNotMatch(uscita.scritto, /cartella nuova in/, 'e il campo si chiude');
+  assert.match(uscita.scritto, /▸.*sss/, 'col cursore sulla cartella appena fatta');
+
+  batti('\x1b');
+  assert.equal(await attesa, null);
 }
 
 fs.rmSync(base, { recursive: true, force: true });

@@ -14,6 +14,7 @@ import { leggiTranscript, unisciAlberi, foglie } from './transcript.js';
 import { fineDelTurno } from './attiva.js';
 import { scansiona } from './indice.js';
 import { slugProgetto, sessioneDaPercorso } from './percorsi.js';
+import { titoliSalvati, generaTitoli } from './titoli.js';
 import {
   componiVista,
   disegnaRighe,
@@ -55,6 +56,10 @@ export function raggruppaPerFamiglia(schede) {
     perRadice.get(chiave).push(scheda);
   }
 
+  // I titoli generati si leggono una volta sola per tutto l'elenco: sono un file
+  // solo, e rileggerlo per ogni famiglia vorrebbe dire aprirlo cento volte.
+  const titoli = titoliSalvati();
+
   const famiglie = [];
   for (const [radice, gruppo] of perRadice) {
     gruppo.sort((a, b) =>
@@ -66,9 +71,22 @@ export function raggruppaPerFamiglia(schede) {
     famiglie.push({
       radice,
       schede: gruppo,
-      // La sessione piu' recente e' quella con il titolo aggiornato; il primo
-      // prompt, se serve, e' quello della sessione che ha aperto la conversazione.
-      titolo: gruppo.find((s) => s.titolo)?.titolo || prima.primoPrompt || '(senza titolo)',
+      // Il titolo del CLI se c'e'; poi quello generato da cb, se e' acceso;
+      // altrimenti **l'ultimo prompt** della sessione piu' recente, che dice a
+      // cosa stavi lavorando. Il primo racconta come la conversazione e'
+      // cominciata, e su una lunga non c'entra piu' niente col punto in cui l'hai
+      // lasciata — che e' quello che cerchi riaprendola. Il primo resta come
+      // ripiego per le sessioni riscansionate da una versione vecchia della
+      // cache, dove `ultimoPrompt` non c'e'.
+      titolo:
+        gruppo.find((s) => s.titolo)?.titolo ||
+        titoli[radice] ||
+        recente.ultimoPrompt ||
+        prima.primoPrompt ||
+        '(senza titolo)',
+      // Vero se quello sopra e' un ripiego: nessuno l'ha scritto, e' un prompt
+      // messo li' a fare da titolo. E' l'elenco di cosa chiedere al modello.
+      daTitolare: !gruppo.some((s) => s.titolo) && !titoli[radice],
       ultimoTimestamp: recente.ultimoTimestamp,
       ripristini: gruppo.reduce((somma, s) => somma + (s.ripristini ?? 0), 0),
       // Stima: i fork copiano la storia, quindi il file piu' lungo contiene quasi
@@ -452,7 +470,47 @@ export async function selezionaConversazione({
       uscita.write(`\x1b[H\x1b[2J${righe.join('\r\n')}`);
     };
 
+    // Le impostazioni, da qui come da ogni altra schermata (f12). Import a
+    // runtime e ascoltatore staccato subito: vedi cartelle.js, che fa lo stesso.
+    //
+    // `altrove` serve ai titoli, che arrivano quando arrivano: senza, quelli
+    // generati mentre sei nelle impostazioni ridisegnerebbero l'elenco **sopra**
+    // la schermata che stai guardando. Al ritorno il ridisegno c'e' comunque.
+    let altrove = false;
+    const vaiAlleImpostazioni = () => {
+      altrove = true;
+      ingresso.removeListener('data', suDati);
+      import('./configura.js')
+        .then(({ apriImpostazioni }) => apriImpostazioni({ ingresso, uscita, suDati, ridisegna }))
+        .then(() => {
+          altrove = false;
+          ridisegna();
+        });
+    };
+
+    // I titoli mancanti si chiedono a Claude **dopo** aver disegnato l'elenco:
+    // e' una chiamata di rete e non deve ritardare la schermata di un istante.
+    // Quando arrivano si ricompongono le famiglie e si ridisegna — come fa
+    // `mostraSelezionata` con l'albero, che pure arriva dopo.
+    // Spenta l'impostazione, `generaTitoli` torna vuoto senza lanciare niente.
+    let vivo = true;
+    const titola = () => {
+      generaTitoli(stato.famiglie)
+        .then((titoli) => {
+          if (!vivo || Object.keys(titoli).length === 0) return;
+          for (const famiglia of stato.famiglie) {
+            if (titoli[famiglia.radice]) {
+              famiglia.titolo = titoli[famiglia.radice];
+              famiglia.daTitolare = false;
+            }
+          }
+          if (!altrove) ridisegna();
+        })
+        .catch(() => {}); // un titolo mancato non e' un motivo per rompere l'elenco
+    };
+
     const chiudi = (risultato) => {
+      vivo = false;
       ingresso.removeListener('data', suDati);
       uscita.removeListener('resize', ridisegna);
       if (ingresso.isTTY) ingresso.setRawMode(false);
@@ -531,6 +589,7 @@ export async function selezionaConversazione({
             aperte.apri();
             return ridisegna();
           }
+          if (azione.tipo === 'impostazioni') return vaiAlleImpostazioni();
           if (azione.tipo === 'invio') return chiudi(esito(stato.menu));
           if (azione.tipo === 'cifra') {
             const scelto = Number.parseInt(azione.valore, 10) - 1;
@@ -560,6 +619,9 @@ export async function selezionaConversazione({
           aperte.apri();
           return ridisegna();
         }
+        // Vale in ogni modo della schermata, come le istruzioni e per la stessa
+        // ragione: un tasto annunciato ovunque non puo' tacere in un modo solo.
+        if (azione === 'impostazioni') return vaiAlleImpostazioni();
 
         if (stato.famiglie.length === 0) {
           // Niente da riprendere: qualunque conferma vale come "parti da zero",
@@ -614,6 +676,7 @@ export async function selezionaConversazione({
     ingresso.on('data', suDati);
     uscita.on('resize', ridisegna);
     mostraSelezionata();
+    titola();
   });
 }
 

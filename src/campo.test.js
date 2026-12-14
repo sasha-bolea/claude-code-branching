@@ -5,7 +5,7 @@
 // modulo solo — quindi un errore qui si vedrebbe in tutte e due le schermate.
 
 import assert from 'node:assert/strict';
-import { inserisci, cancella, muovi, conCursore, dentro, finestra } from './campo.js';
+import { inserisci, cancella, muovi, conCursore, dentro } from './campo.js';
 
 // Scrivere avviene nel punto del cursore, e il cursore lo segue.
 function testSiScriveDoveStaIlCursore() {
@@ -64,35 +64,6 @@ function testIlGlifoSiInfilaNelTesto() {
   assert.equal(conCursore('', 0, '|'), '|', 'e su un campo vuoto c e solo lui');
 }
 
-// Il campo alto una riga mostra la parte attorno al cursore, e dice da che parte
-// ha tagliato: un testo piu' largo dello spazio, mostrato intero, esce dal suo
-// riquadro e il terminale lo manda a capo — sfasando tutto il disegno sotto.
-function testLaFinestraSegueIlCursore() {
-  // Ci sta tutto: niente da tagliare e niente da dichiarare.
-  assert.deepEqual(finestra('ciao', 2, 10), { testo: 'ciao', cursore: 2, prima: false, dopo: false });
-
-  const lungo = 'abcdefghijklmnopqrstuvwxyz';
-
-  // Cursore in fondo: si vede la coda, e i puntini dicono che sopra c'e' altro.
-  const infondo = finestra(lungo, 26, 10);
-  assert.equal(infondo.testo, 'qrstuvwxyz');
-  assert.equal(infondo.cursore, 10, 'il cursore resta dentro la finestra');
-  assert.deepEqual([infondo.prima, infondo.dopo], [true, false]);
-
-  // Cursore in testa: si vede l'inizio.
-  const intesta = finestra(lungo, 0, 10);
-  assert.equal(intesta.testo, 'abcdefghij');
-  assert.equal(intesta.cursore, 0);
-  assert.deepEqual([intesta.prima, intesta.dopo], [false, true]);
-
-  // In mezzo la finestra si sposta e resta della misura chiesta: e' quello che
-  // tiene il bordo destro fermo mentre si scrive.
-  const meta = finestra(lungo, 13, 10);
-  assert.equal([...meta.testo].length, 10, 'la finestra e sempre larga uguale');
-  assert.ok(meta.cursore >= 0 && meta.cursore <= 10, 'e il cursore ci sta dentro');
-  assert.deepEqual([meta.prima, meta.dopo], [true, true], 'tagliata da tutt e due le parti');
-}
-
 const prove = [
   testSiScriveDoveStaIlCursore,
   testSiCancellaPrimaDelCursore,
@@ -100,7 +71,6 @@ const prove = [
   testLaPosizioneTornaSempreDentro,
   testUnaEmojiEUnCarattereSolo,
   testIlGlifoSiInfilaNelTesto,
-  testLaFinestraSegueIlCursore,
 ];
 
 for (const prova of prove) {

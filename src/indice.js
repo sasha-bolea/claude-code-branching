@@ -3,31 +3,37 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { leggiTranscript, ripristini, foglie } from './transcript.js';
-import { testoLeggibile } from './albero.js';
+import { eRumore, testoLeggibile } from './albero.js';
 
 const CARTELLA_CLAUDE = path.join(os.homedir(), '.claude');
 export const CARTELLA_PROGETTI = path.join(CARTELLA_CLAUDE, 'projects');
 const CARTELLA_CB = path.join(CARTELLA_CLAUDE, 'cb');
 const FILE_CACHE = path.join(CARTELLA_CB, 'indice.json');
 
-// Etichette con cui testoLeggibile marca i prompt di protocollo: comandi slash,
-// output locali, interruzioni, notifiche, promemoria di sistema.
-const RUMORE = /^[/⌁⎋⚑⚙]/;
-
-// Primo prompt scritto davvero dall'utente.
+// Prompt scritti davvero dall'utente, nell'ordine in cui stanno nel file.
 // Una sessione che comincia con `/clear` o con un promemoria di sistema avrebbe
 // come primo prompt quel rumore, e nell'elenco delle conversazioni non direbbe
-// niente di cosa contiene.
+// niente di cosa contiene: il rumore si salta da tutt'e due i capi.
+//
+// Il rumore si riconosce dal testo GREZZO con eRumore, non dal prefisso
+// dell'etichetta: prima si guardava se testoLeggibile avesse prodotto una riga
+// che comincia per `/⌁⎋⚑⚙`, e cosi' un `/goal crea dei modelli 3d…` — che e' un
+// prompt vero e per giunta descrive la sessione meglio di qualunque altro —
+// finiva scartato solo perche' la sua etichetta comincia con una barra.
 // albero: risultato di leggiTranscript
-// ritorna: testo del prompt, o null
-function primoPromptVero(albero) {
+// ritorna: array di testi, eventualmente vuoto
+function promptVeri(albero) {
+  const testi = [];
   for (const nodo of albero.nodi.values()) {
-    if (!nodo.isPromptUtente) continue;
+    if (!nodo.isPromptUtente || eRumore(nodo.testo)) continue;
     const testo = testoLeggibile(nodo.testo);
-    if (testo && !RUMORE.test(testo)) return testo;
+    if (testo) testi.push(testo);
   }
-  return null;
+  return testi;
 }
+
+// Riduce un prompt a un'etichetta da elenco: una riga, non piu' di 120 caratteri.
+const perElenco = (testo) => (testo ?? '').replace(/\s+/g, ' ').slice(0, 120);
 
 // Estrae i metadati leggeri di una singola sessione.
 // Il parsing completo serve per contare rami e ripristini: e' il motivo per cui
@@ -38,6 +44,7 @@ async function schedaSessione(percorso) {
   const albero = await leggiTranscript(percorso);
   const punte = foglie(albero);
   const veri = ripristini(albero);
+  const prompt = promptVeri(albero);
 
   return {
     percorso,
@@ -49,9 +56,12 @@ async function schedaSessione(percorso) {
     titolo: albero.titolo,
     cwd: albero.cwd,
     gitBranch: albero.gitBranch,
-    primoPrompt: (primoPromptVero(albero) ?? albero.primoPrompt ?? '')
-      .replace(/\s+/g, ' ')
-      .slice(0, 120),
+    primoPrompt: perElenco(prompt[0] ?? albero.primoPrompt),
+    // L'ultimo prompt scritto: nell'elenco delle conversazioni dice **a cosa
+    // stavi lavorando**, che e' quello che si cerca riaprendone una. Il primo
+    // racconta come e' cominciata, e su una conversazione lunga non c'entra piu'
+    // niente con il punto in cui l'hai lasciata.
+    ultimoPrompt: perElenco(prompt.at(-1) ?? albero.primoPrompt),
     ultimoTimestamp: albero.ultimoTimestamp,
     messaggi: albero.nodi.size,
     rami: punte.length,
@@ -119,9 +129,12 @@ export async function scansiona({ forza = false } = {}) {
 
       const chiave = `${percorso}|${stat.mtimeMs}|${stat.size}`;
       let scheda = cache[chiave];
-      // Una scheda in cache senza `radice` viene da una versione precedente:
-      // vale come assente, o le conversazioni non si potrebbero raggruppare.
-      if (!scheda || !('radice' in scheda)) {
+      // Una scheda in cache che non ha i campi di oggi viene da una versione
+      // precedente e vale come **assente**: senza `radice` le conversazioni non
+      // si raggrupperebbero, senza `ultimoPrompt` l'elenco resterebbe muto sulle
+      // conversazioni gia' scansionate — cioe' proprio tutte quelle vecchie, che
+      // sono quelle che si riaprono.
+      if (!scheda || !('radice' in scheda) || !('ultimoPrompt' in scheda)) {
         try {
           scheda = await schedaSessione(percorso);
         } catch {
